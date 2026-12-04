@@ -1,6 +1,7 @@
 package dev.mymedia;
 import android.app.*;
 import android.content.*;
+import android.graphics.Insets;
 import android.net.Uri;
 import android.os.*;
 import android.view.*;
@@ -85,7 +86,15 @@ public final class VideoActivity extends Activity {
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),
                 8));
         actions.addView(subs);
-        frame.addView(actions, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START));
+        int gutter = Math.round(12 * getResources().getDisplayMetrics().density);
+        frame.setOnApplyWindowInsetsListener((v, insets) -> {
+            // Keep the actions clear of the camera even when the status bar is hidden.
+            Insets safe = insets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.displayCutout() | WindowInsets.Type.systemBars());
+            actions.setPadding(safe.left + gutter, safe.top + gutter, safe.right + gutter, 0);
+            return insets;
+        });
+        frame.addView(actions, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) visibility -> {
             actions.setVisibility(visibility);
             if (timeline != null)
