@@ -1,0 +1,552 @@
+package dev.mymedia;
+
+import android.app.*;
+import android.content.*;
+import android.database.Cursor;
+import android.net.Uri;
+import android.text.InputType;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+
+final class MediaHub {
+    final MainActivity a;
+    final Library lib;
+    final Podcasts pod;
+    String filter = "Inbox", show = "";
+    static final int OPML = 51, ANTENNA = 52, BACKUP = 53, RESTORE = 54;
+    MediaHub(MainActivity a) {
+        this.a = a;
+        lib = a.lib;
+        pod = new Podcasts(lib);
+    }
+    void button(LinearLayout row, String title, Runnable run) {
+        row.addView(a.action(title, title, run, false));
+    }
+    void podcasts() {
+        LinearLayout head = a.line();
+        a.body.addView(head);
+        a.weight(head, a.label("Podcasts", 28, a.INK, true));
+        button(head, "Add", this::subscribe);
+        button(head, "⋯", this::menu);
+        LinearLayout nav = a.line();
+        a.body.addView(nav);
+        for (String name : new String[] {"Inbox", "Shows", "Downloads"}) {
+            TextView b = a.action(name, name, () -> {
+                filter = name;
+                show = "";
+                a.screen();
+            }, name.equals(filter));
+            a.weight(nav, b);
+        }
+        if (!show.isEmpty()) {
+            LinearLayout row = a.line();
+            a.body.addView(row);
+            a.weight(row, a.label(lib.value("SELECT title FROM feeds WHERE id=?", show), 18, a.INK, true));
+            button(row, "Options", () -> options(show));
+        }
+        boolean feeds = filter.equals("Shows") && show.isEmpty();
+        List<String> ids = new ArrayList<>(), titles = new ArrayList<>(), details = new ArrayList<>();
+        Set<String> copies = feeds ? Collections.emptySet() : pod.copies();
+        if (feeds) {
+            try (Cursor c = pod.db.rawQuery(
+                     "SELECT id,title,automatic,checked,error FROM feeds ORDER BY title COLLATE NOCASE",
+                     null)) {
+                while (c.moveToNext()) {
+                    ids.add(c.getString(0));
+                    titles.add(c.getString(1));
+                    long stamp = c.getLong(3);
+                    details.add((c.getInt(2) > 0 ? "Automatic downloads" : "Inbox only") + " · "
+                        + (!c.getString(4).isEmpty() ? c.getString(4)
+                                : stamp <= 1         ? "Awaiting refresh"
+                                                     : "Checked "
+                                    + java.text.DateFormat.getDateTimeInstance().format(new Date(stamp))));
+                }
+            }
+        } else {
+            String clause = !show.isEmpty() ? "WHERE feed=?" : filter.equals("Inbox") ? "WHERE inbox=1" : "";
+            try (
+                Cursor c = pod.db.rawQuery("SELECT e.id,e.title,f.title,e.played,e.position,e.wanted,e.error "
+                                           + "FROM episodes e JOIN feeds f ON f.id=e.feed "
+                        + clause + " ORDER BY published DESC,e.rowid ASC",
+                    show.isEmpty() ? null : new String[] {show})) {
+                while (c.moveToNext()) {
+                    String id = c.getString(0);
+                    boolean downloaded = copies.contains(id);
+                    if (filter.equals("Downloads") && !downloaded && c.getInt(5) == 0
+                        && c.getString(6).isEmpty())
+                        continue;
+                    ids.add(id);
+                    titles.add(c.getString(1));
+                    String state = !c.getString(6).isEmpty() ? "Download failed"
+                        : downloaded                         ? "On phone"
+                        : c.getInt(5) > 0                    ? "Queued"
+                                                             : "";
+                    details.add(c.getString(2) + " · "
+                        + (c.getInt(3) > 0         ? "Played"
+                                : c.getLong(4) > 0 ? "Resume " + MainActivity.time(c.getLong(4))
+                                                   : "Unplayed")
+                        + (state.isEmpty() ? "" : " · " + state));
+                }
+            }
+        }
+        if (ids.isEmpty()) {
+            a.gap(a.body, 16);
+            a.body.addView(a.label(feeds     ? "Add a feed or import your subscriptions."
+                    : filter.equals("Inbox") ? "Your inbox is clear."
+                                             : "No episodes here yet.",
+                16, a.MUTED, false));
+        } else {
+            ListView list = new ListView(a);
+            a.stretch(a.body, list);
+            list.setAdapter(new BaseAdapter() {
+                public int getCount() {
+                    return ids.size();
+                }
+                public Object getItem(int i) {
+                    return ids.get(i);
+                }
+                public long getItemId(int i) {
+                    return i;
+                }
+                public View getView(int i, View old, ViewGroup parent) {
+                    LinearLayout row = a.col();
+                    a.pad(row, 4, 10);
+                    row.addView(a.label(titles.get(i), 16, a.INK, true));
+                    row.addView(a.label(details.get(i), 13, a.MUTED, false));
+                    return row;
+                }
+            });
+            list.setOnItemClickListener((p, v, i, l) -> {
+                if (feeds) {
+                    show = ids.get(i);
+                    a.screen();
+                } else
+                    episode(ids.get(i));
+            });
+        }
+    }
+    void menu() {
+        String[] choices = {"Refresh now", "Podcast queue", "Import AntennaPod subscriptions (OPML)",
+            "Import AntennaPod database", "Ready for travel"};
+        new AlertDialog.Builder(a)
+            .setTitle("Podcasts")
+            .setItems(choices,
+                (d, w) -> {
+                    switch (w) {
+                        case 0:
+                            refresh();
+                            break;
+                        case 1:
+                            queue(true);
+                            break;
+                        case 2:
+                            pick(OPML);
+                            break;
+                        case 3:
+                            pick(ANTENNA);
+                            break;
+                        case 4:
+                            travel();
+                            break;
+                    }
+                })
+            .show();
+    }
+    void refresh() {
+        if (lib.offline()) {
+            a.toast("Offline mode is on.");
+            return;
+        }
+        task(()
+                 -> PodcastJobs.refreshAll(pod) == 0
+                ? "Subscriptions refreshed."
+                : "Some subscriptions need attention. Open Shows for details.");
+    }
+    interface Task {
+        String run() throws Exception;
+    }
+    void task(Task task) {
+        a.net.execute(() -> {
+            String result;
+            try {
+                result = task.run();
+            } catch (java.security.GeneralSecurityException ex) {
+                result = "Incorrect backup passphrase or damaged backup.";
+            } catch (Exception ex) {
+                result = "Could not complete this request. Check the file, access details and connection.";
+            }
+            String text = result;
+            a.runOnUiThread(() -> {
+                if (!a.isDestroyed()) {
+                    a.toast(text);
+                    a.refresh();
+                }
+            });
+        });
+    }
+    void subscribe() {
+        credentials("");
+    }
+    void credentials(String existing) {
+        if (lib.offline()) {
+            a.toast("Turn off offline mode to connect a feed.");
+            return;
+        }
+        LinearLayout form = a.col();
+        a.pad(form, 18, 8);
+        EditText url = a.input("HTTPS feed or private Patreon RSS link"),
+                 login = a.input("Feed username (optional)"), pass = password("Feed password (optional)");
+        if (!existing.isEmpty()) {
+            url.setText(lib.value("SELECT url FROM feeds WHERE id=?", existing));
+            url.setEnabled(false);
+            login.setText(lib.value("SELECT login FROM feeds WHERE id=?", existing));
+        }
+        form.addView(url);
+        form.addView(login);
+        form.addView(pass);
+        CheckBox auto = new CheckBox(a);
+        auto.setText("Auto-download new episodes on unmetered networks");
+        auto.setChecked("1".equals(lib.value("SELECT automatic FROM feeds WHERE id=?", existing)));
+        form.addView(auto);
+        new AlertDialog.Builder(a)
+            .setTitle(existing.isEmpty() ? "Add podcast" : "Feed access")
+            .setMessage("For Patreon, copy the link under Listen in other podcast apps. Only enter a "
+                        + "password for feeds that require one.")
+            .setView(form)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save",
+                (d, w) -> {
+                    String address = url.getText().toString().trim(), user = login.getText().toString(),
+                           pw = pass.getText().toString();
+                    boolean automatic = auto.isChecked();
+                    task(() -> {
+                        String id = pod.subscribe(address, user, pw, automatic);
+                        try {
+                            pod.refresh(id);
+                        } catch (Exception e) {
+                            pod.db.execSQL("UPDATE feeds SET error=? WHERE id=?",
+                                new Object[] {PodcastJobs.failure(e), id});
+                            throw e;
+                        } finally {
+                            PodcastJobs.schedule(lib);
+                        }
+                        return "Subscription updated.";
+                    });
+                })
+            .show();
+    }
+    EditText password(String hint) {
+        EditText input = a.input(hint);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        return input;
+    }
+    void options(String feed) {
+        boolean automatic = "1".equals(lib.value("SELECT automatic FROM feeds WHERE id=?", feed));
+        new AlertDialog.Builder(a)
+            .setTitle("Subscription")
+            .setItems(new String[] {automatic ? "Switch to inbox only" : "Auto-download new episodes",
+                          "Feed access", "Refresh now"},
+                (d, w) -> {
+                    if (w == 1) {
+                        credentials(feed);
+                        return;
+                    }
+                    if (w == 2) {
+                        refresh();
+                        return;
+                    }
+                    pod.db.execSQL(
+                        "UPDATE feeds SET automatic=? WHERE id=?", new Object[] {automatic ? 0 : 1, feed});
+                    if (automatic)
+                        pod.db.execSQL(
+                            "UPDATE episodes SET wanted=0 WHERE wanted=1 AND feed=?", new Object[] {feed});
+                    PodcastJobs.schedule(lib);
+                    a.screen();
+                })
+            .show();
+    }
+    void queue(boolean spoken) {
+        if (a.music == null)
+            return;
+        List<Track> q = spoken == a.music.spoken ? a.music.queue : a.music.stored(spoken);
+        if (q.isEmpty()) {
+            a.toast(spoken ? "Podcast queue is empty." : "Music queue is empty.");
+            return;
+        }
+        String[] titles = q.stream().map(t -> t.title).toArray(String[] ::new);
+        new AlertDialog.Builder(a)
+            .setTitle(spoken ? "Podcast queue" : "Music queue")
+            .setItems(titles,
+                (d, i) -> {
+                    if (a.music == null)
+                        return;
+                    a.startService(new Intent(a, MusicService.class));
+                    a.music.switchQueue(spoken);
+                    if (spoken)
+                        a.music.playEpisode(q.get(i));
+                    else {
+                        if (i != a.music.player.getCurrentMediaItemIndex())
+                            a.music.player.seekTo(i, 0);
+                        a.music.player.prepare();
+                        a.music.player.play();
+                    }
+                })
+            .setNegativeButton("Close", null)
+            .show();
+    }
+    void episode(String id) {
+        Track t = pod.episode(id);
+        boolean ready = pod.ready(id),
+                played = "1".equals(lib.value("SELECT played FROM episodes WHERE id=?", id));
+        ArrayList<String> choices = new ArrayList<>();
+        if (ready || !lib.offline()) {
+            choices.add("Play now");
+            choices.add("Add to podcast queue");
+        }
+        String pending = lib.value("SELECT wanted FROM episodes WHERE id=?", id);
+        if (ready)
+            choices.add("Remove download");
+        else {
+            if (pending.equals("0") || !lib.value("SELECT error FROM episodes WHERE id=?", id).isEmpty())
+                choices.add("Download episode");
+            if (!pending.equals("0"))
+                choices.add("Cancel download");
+        }
+        choices.add(played ? "Mark unplayed" : "Mark played");
+        choices.add("Dismiss from inbox");
+        new AlertDialog.Builder(a)
+            .setTitle(t.title)
+            .setItems(choices.toArray(new String[0]),
+                (d, i) -> {
+                    switch (choices.get(i)) {
+                        case "Play now":
+                            if (a.music != null) {
+                                a.startService(new Intent(a, MusicService.class));
+                                a.music.playEpisode(t);
+                            }
+                            break;
+                        case "Add to podcast queue":
+                            if (a.music != null) {
+                                a.music.enqueue(t, false);
+                                a.toast("Added to podcast queue.");
+                            }
+                            break;
+                        case "Cancel download":
+                        case "Remove download":
+                            pod.remove(id, false);
+                            break;
+                        case "Download episode":
+                            pod.db.execSQL(
+                                "UPDATE episodes SET wanted=2,error='' WHERE id=?", new Object[] {id});
+                            break;
+                        case "Mark played":
+                            pod.db.execSQL("UPDATE episodes SET "
+                                           + "played=1,position=0,inbox=0,wanted=0,error='' WHERE id=?",
+                                new Object[] {id});
+                            break;
+                        case "Mark unplayed":
+                            pod.db.execSQL(
+                                "UPDATE episodes SET played=0,position=0 WHERE id=?", new Object[] {id});
+                            break;
+                        default:
+                            pod.db.execSQL("UPDATE episodes SET inbox=0,wanted=CASE WHEN wanted=1 THEN 0 "
+                                           + "ELSE wanted END WHERE id=?",
+                                new Object[] {id});
+                    }
+                    PodcastJobs.schedule(lib);
+                    a.screen();
+                })
+            .show();
+    }
+    static String quantity(int n, String one, String many) {
+        return n + " " + (n == 1 ? one : many);
+    }
+    void travel() {
+        a.io.execute(() -> {
+            Map<String, String> ready = lib.available();
+            Map<String, String> allCopies = new HashMap<>();
+            int songs = 0, movies = 0, tv = 0, podcasts = 0, local = 0, missing = 0;
+            try (Cursor c = pod.db.rawQuery("SELECT id,uri FROM copies", null)) {
+                while (c.moveToNext())
+                    allCopies.put(c.getString(0), c.getString(1));
+            }
+            for (Track t : lib.remoteTracks(false)) {
+                if (!ready.containsKey(t.id)) {
+                    if (allCopies.containsKey(t.id))
+                        missing++;
+                    continue;
+                }
+                if (!t.video)
+                    songs++;
+                else if (t.seriesId.isEmpty())
+                    movies++;
+                else
+                    tv++;
+            }
+            for (Track t : lib.device(false, allCopies.values()))
+                if (lib.readable(t.uri))
+                    songs++;
+            for (Track t : lib.device(true, allCopies.values()))
+                if (lib.readable(t.uri))
+                    local++;
+            Set<String> episodesOnPhone = pod.copies();
+            int pending = 0, failed = 0;
+            for (String error : lib.jobStates().values())
+                if (error.isEmpty())
+                    pending++;
+                else
+                    failed++;
+            try (Cursor c = pod.db.rawQuery("SELECT id,wanted,error FROM episodes", null)) {
+                while (c.moveToNext()) {
+                    if (episodesOnPhone.contains(c.getString(0)))
+                        podcasts++;
+                    if (!c.getString(2).isEmpty())
+                        failed++;
+                    else if (c.getInt(1) > 0)
+                        pending++;
+                }
+            }
+            String result = quantity(songs, "song", "songs") + "\n"
+                + quantity(podcasts, "podcast episode", "podcast episodes") + "\n"
+                + quantity(movies, "movie", "movies") + "\n" + quantity(tv, "TV episode", "TV episodes")
+                + "\n" + quantity(local, "local video", "local videos") + "\n\n" + pending
+                + " queued or downloading · " + failed + " failed · " + missing
+                + " missing copies or subtitles"
+                + (a.permitted(false) ? "" : "\nAllow music access in Settings to include local songs.")
+                + (a.permitted(true) ? "" : "\nAllow video access in Settings to include local videos.");
+            a.runOnUiThread(() -> {
+                if (!a.isDestroyed())
+                    new AlertDialog.Builder(a)
+                        .setTitle("Ready for travel")
+                        .setMessage(result)
+                        .setPositiveButton("Done", null)
+                        .show();
+            });
+        });
+    }
+    void stats(String period) {
+        if (a.music != null)
+            a.music.listening.update();
+        new AlertDialog.Builder(a)
+            .setTitle(period.isEmpty() ? "All playback" : period)
+            .setMessage(Listening.report(lib, period))
+            .setPositiveButton("Done", null)
+            .setNeutralButton("Period", (d, w) -> periods())
+            .setNegativeButton("History", (d, w) -> history(period))
+            .show();
+    }
+    void periods() {
+        List<String> periods = new ArrayList<>();
+        periods.add("All time");
+        try (Cursor c = pod.db.rawQuery("SELECT DISTINCT substr(day,1,4) AS p FROM " + Listening.TOTALS
+                     + " WHERE day<>'' UNION SELECT DISTINCT substr(day,1,7) AS p FROM " + Listening.TOTALS
+                     + " WHERE day<>'' ORDER BY p DESC",
+                 null)) {
+            while (c.moveToNext())
+                periods.add(c.getString(0));
+        }
+        new AlertDialog.Builder(a)
+            .setTitle("Year or month")
+            .setItems(periods.toArray(new String[0]), (d, i) -> stats(i == 0 ? "" : periods.get(i)))
+            .show();
+    }
+    void history(String period) {
+        List<String> rows = new ArrayList<>();
+        try (
+            Cursor c = pod.db.rawQuery(
+                "SELECT day,title,ms,kind FROM listening WHERE day LIKE ? UNION ALL SELECT "
+                + "month,title,ms,'Podcasts' FROM imported_time WHERE month LIKE ? ORDER BY 1 DESC LIMIT 300",
+                new String[] {period + "%", period + "%"})) {
+            while (c.moveToNext())
+                rows.add(c.getString(0) + "  ·  " + c.getString(1) + "\n" + c.getString(3) + "  ·  "
+                    + Listening.duration(c.getLong(2)));
+        }
+        new AlertDialog.Builder(a)
+            .setTitle("Playback history · latest 300")
+            .setItems(rows.toArray(new String[0]), null)
+            .setPositiveButton("Done", null)
+            .show();
+    }
+    void pick(int request) {
+        Intent intent =
+            new Intent(request == BACKUP ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(request == BACKUP ? "application/octet-stream" : "*/*");
+        if (request == BACKUP)
+            intent.putExtra(Intent.EXTRA_TITLE, "MyMedia-" + java.time.LocalDate.now() + ".mmbackup");
+        a.startActivityForResult(intent, request);
+    }
+    void file(int req, Uri uri) {
+        if (req == ANTENNA) {
+            task(() -> {
+                String r = HistoryImport.antenna(pod, uri);
+                PodcastJobs.schedule(lib);
+                return r;
+            });
+            return;
+        }
+        if (req == OPML) {
+            task(() -> {
+                int count = HistoryImport.opml(pod, uri);
+                if (!lib.offline())
+                    PodcastJobs.refreshAll(pod);
+                return count + " subscriptions imported.";
+            });
+            return;
+        }
+        LinearLayout form = a.col();
+        a.pad(form, 18, 4);
+        EditText pass = password("Backup passphrase"), confirm = password("Repeat passphrase");
+        form.addView(pass);
+        boolean writing = req == BACKUP;
+        if (writing)
+            form.addView(confirm);
+        AlertDialog dialog =
+            new AlertDialog.Builder(a)
+                .setTitle(writing ? "Encrypt backup" : "Restore MyMedia backup")
+                .setMessage(writing ? "Includes private feed access, settings, queues, history and streaks. "
+                                      + "Keep your passphrase with the backup. Media files are separate."
+                                    : "Enter the backup passphrase. Library records and listening totals are "
+                                      + "merged. Saved settings and queues are restored. Sign in to Jellyfin "
+                                      + "and select download folders on a new phone.")
+                .setView(form)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton(writing ? "Save" : "Restore", null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(-1).setOnClickListener(v -> {
+            String value = pass.getText().toString();
+            if (value.isEmpty()
+                || writing && (value.length() < 8 || !value.contentEquals(confirm.getText()))) {
+                pass.setError("Use a matching passphrase of at least eight characters.");
+                return;
+            }
+            char[] secret = value.toCharArray();
+            dialog.dismiss();
+            if (a.music != null) {
+                a.music.listening.update();
+                if (!writing)
+                    a.music.player.pause();
+            }
+            task(() -> {
+                try {
+                    if (writing)
+                        PortableBackup.write(lib, uri, secret);
+                    else {
+                        PortableBackup.restore(lib, uri, secret);
+                        a.runOnUiThread(() -> {
+                            if (a.music != null)
+                                a.music.reloadRestored();
+                        });
+                        PodcastJobs.schedule(lib);
+                    }
+                    return writing ? "Encrypted backup saved." : "Backup restored.";
+                } finally {
+                    Arrays.fill(secret, '\0');
+                }
+            });
+        }));
+        dialog.show();
+    }
+}

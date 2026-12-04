@@ -25,6 +25,88 @@ public final class MusicService extends MediaSessionService {
     final List<Track> queue = new ArrayList<>();
     private MediaSession session;
     Library lib;
+    Listening listening;
+    Podcasts pods;
+    boolean spoken, changing;
+    String slot(String key) {
+        return spoken ? "pod." + key : key;
+    }
+    List<Track> stored(boolean podcast) {
+        List<Track> list = new ArrayList<>();
+        try {
+            JSONArray saved = new JSONArray(lib.prefs.getString(podcast ? "pod.queue" : "queue", "[]"));
+            for (int i = 0; i < saved.length(); i++) list.add(Track.from(saved.getJSONObject(i)));
+        } catch (JSONException ignored) {
+        }
+        return list;
+    }
+    void switchQueue(boolean podcasts) {
+        if (spoken == podcasts)
+            return;
+        savePosition();
+        player.pause();
+        changing = true;
+        try {
+            player.clearMediaItems();
+            queue.clear();
+            spoken = podcasts;
+            lib.prefs.edit().putBoolean("spoken", spoken).apply();
+            restoreQueue();
+        } finally {
+            changing = false;
+        }
+    }
+    void reloadRestored() {
+        changing = true;
+        try {
+            player.pause();
+            player.clearMediaItems();
+            queue.clear();
+            spoken = lib.prefs.getBoolean("spoken", false);
+            restoreQueue();
+        } finally {
+            changing = false;
+        }
+    }
+    void restoreQueue() {
+        List<Track> list = stored(spoken);
+        if (!list.isEmpty())
+            setQueue(
+                list, lib.prefs.getInt(slot("current"), 0), lib.prefs.getLong(slot("position"), 0), false);
+    }
+    void playEpisode(Track t) {
+        long resume = pods.episode(t.id).resumeMs;
+        switchQueue(true);
+        int index = 0;
+        while (index < queue.size() && !queue.get(index).id.equals(t.id)) index++;
+        if (index == queue.size())
+            enqueue(t, false);
+        player.seekTo(index, resume);
+        player.prepare();
+        player.play();
+    }
+    void finishEpisode(String id) {
+        if (id == null || !id.startsWith("pod:"))
+            return;
+        pods.remove(id, true);
+        PodcastJobs.schedule(lib);
+        lib.changed();
+        timer.post(() -> {
+            if (!spoken || !"1".equals(lib.value("SELECT played FROM episodes WHERE id=?", id)))
+                return;
+            for (int i = 0; i < queue.size(); i++) {
+                if (queue.get(i).id.equals(id)
+                    && (i != player.getCurrentMediaItemIndex()
+                        || player.getPlaybackState() == Player.STATE_ENDED)) {
+                    queue.remove(i);
+                    player.removeMediaItem(i);
+                    persistQueue();
+                    savePosition();
+                    break;
+                }
+            }
+        });
+    }
     private final Handler timer = new Handler(Looper.getMainLooper());
     private final Runnable bookmark = new Runnable() {
         public void run() {
@@ -56,16 +138,10 @@ public final class MusicService extends MediaSessionService {
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                 .build();
         addSession(session);
-        try {
-            JSONArray saved = new JSONArray(lib.prefs.getString("queue", "[]"));
-            List<Track> list = new ArrayList<>();
-            for (int i = 0; i < saved.length(); i++) list.add(Track.from(saved.getJSONObject(i)));
-            int index = lib.prefs.getInt("current", 0);
-            long pos = lib.prefs.getLong("position", 0);
-            if (!list.isEmpty())
-                setQueue(list, index, pos, false);
-        } catch (Exception ignored) {
-        }
+        pods = new Podcasts(lib);
+        spoken = lib.prefs.getBoolean("spoken", false);
+        restoreQueue();
+        listening = new Listening(lib, player, false);
         player.addListener(new Player.Listener() {
             public void onIsPlayingChanged(boolean playing) {
                 timer.removeCallbacks(bookmark);
@@ -73,7 +149,24 @@ public final class MusicService extends MediaSessionService {
                 savePosition();
             }
             public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
+                if (!changing && oldPosition.mediaItem != null
+                    && oldPosition.mediaItem.mediaId.startsWith("pod:") && newPosition.mediaItem != null
+                    && !oldPosition.mediaItem.mediaId.equals(newPosition.mediaItem.mediaId)) {
+                    if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
+                        finishEpisode(oldPosition.mediaItem.mediaId);
+                        if (newPosition.mediaItem.mediaId.startsWith("pod:")) {
+                            long resume = pods.episode(newPosition.mediaItem.mediaId).resumeMs;
+                            if (resume > 0)
+                                player.seekTo(resume);
+                        }
+                    } else
+                        rememberEpisode(oldPosition.mediaItem.mediaId, oldPosition.positionMs);
+                }
                 savePosition();
+            }
+            public void onPlaybackStateChanged(int state) {
+                if (!changing && spoken && state == Player.STATE_ENDED && current() != null)
+                    finishEpisode(current().id);
             }
             public void onMediaItemTransition(MediaItem item, int reason) {
                 updateWakeMode();
@@ -104,11 +197,15 @@ public final class MusicService extends MediaSessionService {
 
     private void updateWakeMode() {
         Track t = current();
-        player.setWakeMode(t != null && t.remote() && !lib.readable(lib.saved(t.id)) && !lib.offline()
+        player.setWakeMode(t != null
+                    && (t.remote() && !lib.readable(lib.saved(t.id))
+                        || t.id.startsWith("pod:") && !pods.ready(t.id))
+                    && !lib.offline()
                 ? C.WAKE_MODE_NETWORK
                 : C.WAKE_MODE_LOCAL);
     }
     void play(List<Track> list, int index) {
+        switchQueue(false);
         setQueue(list, index, 0, true);
     }
     private void setQueue(List<Track> list, int index, long pos, boolean play) {
@@ -128,8 +225,10 @@ public final class MusicService extends MediaSessionService {
         savePosition();
     }
     private MediaItem mediaItem(Track t) {
-        Uri uri = t.remote() ? new Uri.Builder().scheme("mymedia").authority("track").appendPath(t.id).build()
-                             : Uri.parse(t.uri);
+        Uri uri = t.id.startsWith("pod:")
+            ? new Uri.Builder().scheme("mymedia").authority("podcast").appendPath(t.id).build()
+            : t.remote() ? new Uri.Builder().scheme("mymedia").authority("track").appendPath(t.id).build()
+                         : Uri.parse(t.uri);
         MediaMetadata md =
             new MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album).build();
         return new MediaItem.Builder().setMediaId(t.id).setUri(uri).setMediaMetadata(md).build();
@@ -143,9 +242,28 @@ public final class MusicService extends MediaSessionService {
                 throw new IllegalStateException(invalid);
             }
         }
-        lib.prefs.edit().putString("queue", saved.toString()).apply();
+        lib.prefs.edit().putString(slot("queue"), saved.toString()).apply();
     }
     void enqueue(Track t, boolean next) {
+        boolean podcast = t.id.startsWith("pod:");
+        if (podcast != spoken) {
+            List<Track> other = stored(podcast);
+            if (podcast && other.stream().anyMatch(x -> x.id.equals(t.id)))
+                return;
+            String prefix = podcast ? "pod." : "";
+            int idx = Math.min(other.size(), Math.max(0, lib.prefs.getInt(prefix + "current", 0) + 1));
+            other.add(next ? idx : other.size(), t);
+            JSONArray json = new JSONArray();
+            try {
+                for (Track entry : other) json.put(entry.json());
+            } catch (JSONException ex) {
+                throw new IllegalStateException(ex);
+            }
+            lib.prefs.edit().putString(prefix + "queue", json.toString()).apply();
+            return;
+        }
+        if (podcast && queue.stream().anyMatch(x -> x.id.equals(t.id)))
+            return;
         int at = next && !queue.isEmpty() ? player.getCurrentMediaItemIndex() + 1 : queue.size();
         queue.add(at, t);
         player.addMediaItem(at, mediaItem(t));
@@ -171,9 +289,25 @@ public final class MusicService extends MediaSessionService {
         Track current = current();
         if (current == null)
             return;
+        if (spoken) {
+            // Keep the podcast queue intact when switching networks.
+            boolean play = player.getPlayWhenReady();
+            long pos = player.getCurrentPosition();
+            savePosition();
+            player.stop();
+            if (pods.ready(current.id)) {
+                player.seekTo(pos);
+                if (play) {
+                    player.prepare();
+                    player.play();
+                }
+            } else
+                player.pause();
+            return;
+        }
         List<Track> keep = new ArrayList<>();
         for (Track t : queue)
-            if (!t.remote() || saved.contains(t.id))
+            if (t.id.startsWith("pod:") ? pods.ready(t.id) : !t.remote() || saved.contains(t.id))
                 keep.add(t);
         int index = keep.indexOf(current);
         boolean play = index >= 0 && player.getPlayWhenReady();
@@ -187,14 +321,21 @@ public final class MusicService extends MediaSessionService {
         player.stop();
         player.clearMediaItems();
         queue.clear();
-        lib.prefs.edit().remove("queue").apply();
+        lib.prefs.edit().remove(slot("queue")).apply();
     }
     private void savePosition() {
-        if (current() != null)
-            lib.prefs.edit()
-                .putInt("current", player.getCurrentMediaItemIndex())
-                .putLong("position", player.getCurrentPosition())
-                .apply();
+        if (changing || current() == null || player.getCurrentMediaItem() == null
+            || !current().id.equals(player.getCurrentMediaItem().mediaId))
+            return;
+        if (spoken && player.getPlaybackState() != Player.STATE_ENDED)
+            rememberEpisode(current().id, player.getCurrentPosition());
+        lib.prefs.edit()
+            .putInt(slot("current"), player.getCurrentMediaItemIndex())
+            .putLong(slot("position"), player.getCurrentPosition())
+            .apply();
+    }
+    void rememberEpisode(String id, long ms) {
+        pods.db.execSQL("UPDATE episodes SET position=? WHERE id=? AND played=0", new Object[] {ms, id});
     }
     @Override
     public IBinder onBind(Intent intent) {
@@ -208,9 +349,10 @@ public final class MusicService extends MediaSessionService {
     }
     @Override
     public void onDestroy() {
-        timer.removeCallbacks(bookmark);
+        timer.removeCallbacksAndMessages(null);
         savePosition();
         lib.prefs.unregisterOnSharedPreferenceChangeListener(gainChanged);
+        listening.close();
         recovery.detach();
         player.release();
         session.release();

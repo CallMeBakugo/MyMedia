@@ -18,6 +18,7 @@
             <intent-filter><action android:name="androidx.media3.session.MediaSessionService"/></intent-filter>
         </service>
         <service android:name=".VideoService" android:foregroundServiceType="mediaPlayback" android:exported="false"/>
+        <service android:name=".PodcastJobs" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
         <service android:name=".WatchSync" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
         <service android:name=".Downloads" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
     </application>

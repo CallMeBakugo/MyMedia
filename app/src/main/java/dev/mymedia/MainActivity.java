@@ -21,6 +21,7 @@ public final class MainActivity extends Activity {
                      MUTED = 0xffa8bbb3, MINT = 0xffade4c5, AMBER = 0xfff3bd84;
     Library lib;
     TravelLibrary travel;
+    MediaHub hub;
     String videoTab = "Phone";
     List<Track> serverVideos = new ArrayList<>();
     Covers covers;
@@ -69,6 +70,7 @@ public final class MainActivity extends Activity {
         lib = Library.get(this);
         covers = new Covers(lib);
         travel = new TravelLibrary(this);
+        hub = new MediaHub(this);
         if (state != null) {
             videoTab = state.getString("videoTab", "Phone");
             page = state.getString("page", "Music");
@@ -109,6 +111,7 @@ public final class MainActivity extends Activity {
         bound =
             bindService(new Intent(this, MusicService.class).setAction("local"), binding, BIND_AUTO_CREATE);
         refresh();
+        PodcastJobs.schedule(lib);
         Downloads.schedule(lib);
         WatchSync.schedule(lib);
     }
@@ -209,6 +212,10 @@ public final class MainActivity extends Activity {
             return;
         }
         Uri uri = data.getData();
+        if (req >= MediaHub.OPML && req <= MediaHub.RESTORE) {
+            hub.file(req, uri);
+            return;
+        }
         if (req == 11 || req == 13) {
             try {
                 final int grant =
@@ -312,6 +319,8 @@ public final class MainActivity extends Activity {
         list = null;
         if (page.equals("Settings"))
             settings();
+        else if (page.equals("Podcasts"))
+            hub.podcasts();
         else
             libraryPage();
         mini = col();
@@ -321,7 +330,7 @@ public final class MainActivity extends Activity {
         bottom.setBackgroundColor(PANEL);
         pad(bottom, 8, 4);
         root.addView(bottom);
-        for (String p : new String[] {"Music", "Videos", "Settings"}) {
+        for (String p : new String[] {"Music", "Videos", "Podcasts", "Settings"}) {
             TextView tab = label(p, 14, p.equals(page) ? MINT : MUTED, true);
             tab.setGravity(Gravity.CENTER);
             tab.setMinHeight(dp(44));
@@ -696,7 +705,7 @@ public final class MainActivity extends Activity {
                             sync();
                             break;
                         default:
-                            queueDialog();
+                            hub.queue(false);
                     }
                 })
             .show();
@@ -830,6 +839,7 @@ public final class MainActivity extends Activity {
     void offline() {
         boolean on = !lib.offline();
         lib.prefs.edit().putBoolean("offline", on).commit();
+        PodcastJobs.schedule(lib);
         if (on) {
             Downloads.suspend(lib);
             if (music != null)
@@ -848,6 +858,12 @@ public final class MainActivity extends Activity {
         scroll.addView(s);
         s.addView(label("Settings", 28, INK, true));
         gap(s, 14);
+        setting(s, "Library", "Ready for travel", "Check readable offline copies and unfinished downloads",
+            hub::travel);
+        setting(s, "", "Playback statistics", "Listening time, history and streaks", () -> hub.stats(""));
+        setting(s, "", "Back up MyMedia", "Export encrypted settings and history",
+            () -> hub.pick(MediaHub.BACKUP));
+        setting(s, "", "Restore MyMedia", "Import an encrypted backup", () -> hub.pick(MediaHub.RESTORE));
         setting(s, "Playback", "Offline mode",
             lib.offline() ? "On · only media on this phone" : "Off · downloads play first", this::offline);
         String[] modes = {"Off", "Track", "Album"};
@@ -1138,6 +1154,11 @@ public final class MainActivity extends Activity {
     }
     @Override
     public void onBackPressed() {
+        if (page.equals("Podcasts") && !hub.show.isEmpty()) {
+            hub.show = "";
+            screen();
+            return;
+        }
         if (!detail.isEmpty() || !search.isEmpty()) {
             detail = "";
             search = "";

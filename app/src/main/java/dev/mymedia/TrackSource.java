@@ -38,6 +38,19 @@ final class TrackSource implements DataSource {
             return local.open(spec);
         }
         String id = uri.getLastPathSegment();
+        if ("podcast".equals(uri.getHost()) && id != null && id.startsWith("pod:")) {
+            Podcasts pod = new Podcasts(lib);
+            if (pod.ready(id)) {
+                uri = Uri.fromFile(pod.file(id));
+                return local.open(spec.withUri(uri));
+            }
+            String range = spec.position == 0 && spec.length == C.LENGTH_UNSET
+                ? null
+                : "bytes=" + spec.position + "-"
+                    + (spec.length == C.LENGTH_UNSET ? "" : Long.toString(spec.position + spec.length - 1));
+            conn = pod.audio(id, range);
+            return startNetwork(spec);
+        }
         String saved = lib.saved(id);
         boolean caption = "caption".equals(uri.getHost());
         if (!caption && lib.readable(saved)) {
@@ -63,6 +76,9 @@ final class TrackSource implements DataSource {
                 "bytes=" + spec.position + "-"
                     + (spec.length == C.LENGTH_UNSET ? "" : String.valueOf(spec.position + spec.length - 1)));
         Jellyfin.check(conn);
+        return startNetwork(spec);
+    }
+    private long startNetwork(DataSpec spec) throws IOException {
         input = conn.getInputStream();
         long count = conn.getContentLengthLong();
         if (conn.getResponseCode() == 200 && spec.position > 0) {

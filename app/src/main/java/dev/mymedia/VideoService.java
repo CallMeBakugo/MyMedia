@@ -21,6 +21,7 @@ public final class VideoService extends MediaSessionService {
     ExoPlayer player;
     AudioRecovery recovery;
     private MediaSession session;
+    private Listening timer;
     private String activeRequest = "";
     Track track;
     private Uri file, subtitle;
@@ -75,6 +76,7 @@ public final class VideoService extends MediaSessionService {
                      .setMediaSourceFactory(new DefaultMediaSourceFactory(() -> new TrackSource(lib)))
                      .build();
         recovery.attach(player);
+        timer = new Listening(lib, player, true);
         player.setAudioAttributes(new AudioAttributes.Builder()
                                       .setUsage(C.USAGE_MEDIA)
                                       .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -172,8 +174,16 @@ public final class VideoService extends MediaSessionService {
     private void load(long position) {
         player.setWakeMode("mymedia".equals(file.getScheme()) ? C.WAKE_MODE_NETWORK : C.WAKE_MODE_LOCAL);
         String title = track == null ? file.getLastPathSegment() : track.episodeName();
-        MediaItem.Builder item = new MediaItem.Builder().setUri(file).setMediaMetadata(
-            new MediaMetadata.Builder().setTitle(title).setArtist(track == null ? "" : track.series).build());
+        MediaItem.Builder item =
+            new MediaItem.Builder()
+                .setMediaId(preview     ? "preview"
+                        : track == null ? "Local video|" + file
+                                        : (track.seriesId.isEmpty() ? "Movies|" : "TV shows|") + track.id)
+                .setUri(file)
+                .setMediaMetadata(new MediaMetadata.Builder()
+                        .setTitle(title)
+                        .setArtist(track == null ? "" : track.series)
+                        .build());
         List<MediaItem.SubtitleConfiguration> configs = new ArrayList<>();
         if (track != null && subtitle == null) {
             boolean local = "content".equals(file.getScheme());
@@ -305,6 +315,7 @@ public final class VideoService extends MediaSessionService {
         lib.prefs.unregisterOnSharedPreferenceChangeListener(accessChanged);
         handler.removeCallbacksAndMessages(null);
         closePlayback();
+        timer.close();
         session.release();
         recovery.detach();
         player.release();

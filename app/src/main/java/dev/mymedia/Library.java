@@ -19,8 +19,8 @@ final class Library extends SQLiteOpenHelper {
             instance = new Library(c.getApplicationContext());
         return instance;
     }
-    private Library(Context c) {
-        super(c, "library.db", null, 2);
+    Library(Context c) {
+        super(c, "library.db", null, 3);
         context = c;
         prefs = c.getSharedPreferences("library", 0);
     }
@@ -30,9 +30,13 @@ final class Library extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE copies(id TEXT PRIMARY KEY, uri TEXT NOT NULL)");
         db.execSQL("CREATE TABLE jobs(id TEXT PRIMARY KEY, tree TEXT NOT NULL, partial TEXT DEFAULT '', "
             + "error TEXT DEFAULT '')");
-        onUpgrade(db, 1, 2);
+        onUpgrade(db, 1, 3);
     }
     public void onUpgrade(SQLiteDatabase db, int old, int next) {
+        if (old < 3) {
+            Podcasts.create(db);
+            db.execSQL("CREATE TABLE restore_settings(id INTEGER PRIMARY KEY,settings TEXT,video TEXT)");
+        }
         if (old < 2) {
             db.execSQL("ALTER TABLE tracks ADD COLUMN video INTEGER NOT NULL DEFAULT 0");
             db.execSQL("ALTER TABLE jobs ADD COLUMN captions TEXT NOT NULL DEFAULT '[]'");
@@ -40,6 +44,11 @@ final class Library extends SQLiteOpenHelper {
             db.execSQL("CREATE TABLE watch(id TEXT PRIMARY KEY, scope TEXT NOT NULL, position INTEGER, "
                        + "played INTEGER, stamp INTEGER, dirty INTEGER)");
         }
+    }
+    @Override
+    public void onOpen(SQLiteDatabase db) {
+        super.onOpen(db);
+        PortableBackup.finishRestore(db, context);
     }
     Set<String> videoLibraries() {
         return prefs.getStringSet("videoLibraries:" + scope(), Collections.emptySet());
@@ -113,7 +122,12 @@ final class Library extends SQLiteOpenHelper {
         if (uri.isEmpty())
             return false;
         try (ParcelFileDescriptor fd = context.getContentResolver().openFileDescriptor(Uri.parse(uri), "r")) {
-            return fd != null;
+            if (fd == null || fd.getStatSize() == 0)
+                return false;
+            try (java.io.InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(
+                     ParcelFileDescriptor.dup(fd.getFileDescriptor()))) {
+                return in.read() >= 0;
+            }
         } catch (Exception e) {
             return false;
         }

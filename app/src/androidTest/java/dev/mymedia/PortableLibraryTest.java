@@ -1,0 +1,173 @@
+package dev.mymedia;
+
+import static org.junit.Assert.*;
+
+import android.content.Context;
+import android.database.sqlite.SQLiteDatabase;
+import android.net.Uri;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.io.*;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import org.junit.Test;
+
+public class PortableLibraryTest {
+    final Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    final String namespace = "test-" + UUID.randomUUID();
+    final File testDir = new File(ctx.getCacheDir(), namespace);
+    final Context isolated = new android.content.ContextWrapper(ctx) {
+        @Override
+        public File getDatabasePath(String name) {
+            testDir.mkdirs();
+            return new File(testDir, name);
+        }
+        @Override
+        public File getFilesDir() {
+            testDir.mkdirs();
+            return testDir;
+        }
+        @Override
+        public android.content.SharedPreferences getSharedPreferences(String name, int mode) {
+            return ctx.getSharedPreferences(namespace + name, mode);
+        }
+    };
+    final Library lib = new Library(isolated);
+    final Podcasts pod = new Podcasts(lib);
+
+    @org.junit.After
+    public void cleanup() throws Exception {
+        lib.close();
+        ctx.deleteSharedPreferences(namespace + "library");
+        ctx.deleteSharedPreferences(namespace + "VideoActivity");
+        try (java.util.stream.Stream<java.nio.file.Path> paths = java.nio.file.Files.walk(testDir.toPath())) {
+            for (java.nio.file.Path path :
+                paths.sorted(Comparator.reverseOrder()).toArray(java.nio.file.Path[] ::new))
+                java.nio.file.Files.delete(path);
+        }
+    }
+    @Test
+    public void inboxAndFilesSurviveRefresh() throws Exception {
+        String url = "https://example.invalid/fixture/" + UUID.randomUUID(),
+               feed = pod.subscribe(url, "", "", true);
+        StringBuilder xml = new StringBuilder("<rss><channel><title>Fixture</title>");
+        for (int i = 1; i <= 5; i++)
+            xml.append("<item><title>Episode ")
+                .append(i)
+                .append("</title><guid>")
+                .append(i)
+                .append("</guid><pubDate>Mon, 0")
+                .append(i)
+                .append(" May 2023 12:00:00 GMT</pubDate><enclosure url='/e")
+                .append(i)
+                .append(".mp3'/></item>");
+        xml.append("</channel></rss>");
+        Podcasts.Feed data = Podcasts.parse(
+            new ByteArrayInputStream(xml.toString().getBytes(StandardCharsets.UTF_8)), new URL(url));
+        pod.merge(feed, url, data);
+        assertEquals("3", lib.value("SELECT COUNT(*) FROM episodes WHERE inbox=1 AND feed=?", feed));
+        String id = Podcasts.episodeId(feed, "5", "");
+        assertEquals("1", lib.value("SELECT wanted FROM episodes WHERE id=?", id));
+        File file = pod.file(id);
+        file.getParentFile().mkdirs();
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write(1);
+        }
+        assertTrue(pod.ready(id));
+        pod.remove(id, true);
+        pod.merge(feed, url, data);
+        assertFalse(pod.ready(id));
+        assertEquals("1", lib.value("SELECT played FROM episodes WHERE id=?", id));
+        assertEquals("0", lib.value("SELECT wanted FROM episodes WHERE id=?", id));
+        Podcasts.Entry next = new Podcasts.Entry();
+        next.guid = "6";
+        next.url = url + "/six.mp3";
+        next.title = "Six";
+        data.entries.add(0, next);
+        pod.merge(feed, url, data);
+        assertEquals(
+            "1", lib.value("SELECT inbox FROM episodes WHERE id=?", Podcasts.episodeId(feed, "6", "")));
+    }
+    @Test
+    public void movingPhonesKeepsServerQueueAndSkipsUnmatchedFileIds() throws Exception {
+        Track local = new Track();
+        local.id = "content://media/external/audio/media/999";
+        local.title = UUID.randomUUID().toString();
+        Track remote = new Track();
+        remote.id = "jf:fixture:abc";
+        remote.title = "Saved stream";
+        org.json.JSONArray list = new org.json.JSONArray().put(local.json()).put(remote.json());
+        org.json.JSONObject settings =
+            new org.json.JSONObject().put("queue", list.toString()).put("current", 1).put("position", 42000);
+        PortableBackup.relinkLocalQueue(lib, settings);
+        org.json.JSONArray linked = new org.json.JSONArray(settings.getString("queue"));
+        assertEquals(1, linked.length());
+        assertEquals(remote.id, linked.getJSONObject(0).getString("id"));
+        assertEquals(0, settings.getInt("current"));
+        assertEquals(42000, settings.getLong("position"));
+    }
+    @Test
+    public void splitAcrossCalendarBoundaries() {
+        long end = java.time.Instant.parse("2027-01-01T00:00:02Z").toEpochMilli();
+        for (String kind : new String[] {"Music", "Movies", "TV shows", "Podcasts", "Local video"}) {
+            Listening.record(lib, kind, kind, "Test item", 5000, end, java.time.ZoneOffset.UTC);
+            assertEquals(
+                "3000", lib.value("SELECT ms FROM listening WHERE day='2026-12-31' AND kind=?", kind));
+            assertEquals(
+                "2000", lib.value("SELECT ms FROM listening WHERE day='2027-01-01' AND kind=?", kind));
+        }
+        assertTrue(Listening.report(lib, "2026-12").contains("15s total"));
+        assertTrue(Listening.report(lib, "2027").contains("10s total"));
+        assertTrue(Listening.report(lib, "").contains("Longest streak   2 days"));
+    }
+    @Test
+    public void migrateFiveHundredHoursAndRestoreTwice() throws Exception {
+        File antenna = File.createTempFile("antennapod", ".db", ctx.getCacheDir()),
+             backup = File.createTempFile("portable", ".mmbackup", ctx.getCacheDir());
+        String feedUrl = "https://example.invalid/" + UUID.randomUUID(), feed = Podcasts.hash(feedUrl),
+               id = Podcasts.episodeId(feed, "ep", "");
+        try {
+            try (SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(antenna, null)) {
+                db.execSQL("CREATE TABLE Feeds(id,title,download_url,username,password)");
+                db.execSQL("CREATE TABLE FeedItems(id,feed,item_identifier,title,pubDate,read)");
+                db.execSQL("CREATE TABLE "
+                    + "FeedMedia(feeditem,download_url,position,played_duration,last_played_time)");
+                db.execSQL("INSERT INTO Feeds VALUES(1,'Private demo',?,'member','synthetic')",
+                    new Object[] {feedUrl});
+                db.execSQL("INSERT INTO FeedItems VALUES(1,1,'ep','Episode',0,0)");
+                db.execSQL("INSERT INTO FeedMedia "
+                    + "VALUES(1,'https://example.invalid/episode',123456,1800000000,1782864000000)");
+            }
+            HistoryImport.antenna(pod, Uri.fromFile(antenna));
+            HistoryImport.antenna(pod, Uri.fromFile(antenna));
+            assertEquals("1800000000", lib.value("SELECT ms FROM imported_time WHERE item=?", id));
+            assertEquals("2026-07", lib.value("SELECT month FROM imported_time WHERE item=?", id));
+            assertEquals(123456, pod.episode(id).resumeMs);
+            pod.db.execSQL("INSERT INTO listening VALUES('2026-11-29','Music',?,'Recorded song',60000)",
+                new Object[] {id});
+            char[] pass = "demo-backup-phrase".toCharArray();
+            PortableBackup.write(lib, Uri.fromFile(backup), pass);
+            for (String table : new String[] {"feeds", "episodes", "imported_time", "listening"}) {
+                String key = table.equals("feeds") ? feed : id;
+                pod.db.delete(table,
+                    (table.equals("imported_time") || table.equals("listening") ? "item" : "id") + "=?",
+                    new String[] {key});
+            }
+            try {
+                PortableBackup.restore(lib, Uri.fromFile(backup), "wrong".toCharArray());
+                fail("Accepted wrong passphrase");
+            } catch (java.security.GeneralSecurityException expected) {
+            }
+            assertEquals("", lib.value("SELECT url FROM feeds WHERE id=?", feed));
+            for (int i = 0; i < 2; i++)
+                PortableBackup.restore(lib, Uri.fromFile(backup), pass);
+            assertEquals("1800000000", lib.value("SELECT ms FROM imported_time WHERE item=?", id));
+            assertEquals("60000", lib.value("SELECT ms FROM listening WHERE item=?", id));
+            assertEquals("synthetic", lib.value("SELECT password FROM feeds WHERE id=?", feed));
+            assertEquals(123456, pod.episode(id).resumeMs);
+        } finally {
+            SQLiteDatabase.deleteDatabase(antenna);
+            backup.delete();
+        }
+    }
+}

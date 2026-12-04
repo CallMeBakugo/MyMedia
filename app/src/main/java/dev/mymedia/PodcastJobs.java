@@ -1,0 +1,122 @@
+package dev.mymedia;
+
+import android.app.job.*;
+import android.content.*;
+import android.database.Cursor;
+import android.net.*;
+import java.util.concurrent.*;
+
+public final class PodcastJobs extends JobService {
+    private static final int REFRESH = 4806, DOWNLOAD = 4807, MANUAL = 4808;
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final java.util.Map<Integer, Future<?>> work = new java.util.HashMap<>();
+    static void schedule(Library lib) {
+        JobScheduler jobs = lib.context.getSystemService(JobScheduler.class);
+        if (lib.offline() || "0".equals(lib.value("SELECT COUNT(*) FROM feeds WHERE id<>?", ""))) {
+            for (int id : new int[] {REFRESH, DOWNLOAD, MANUAL})
+                jobs.cancel(id);
+            return;
+        }
+        ComponentName service = new ComponentName(lib.context, PodcastJobs.class);
+        if (jobs.getPendingJob(REFRESH) == null)
+            jobs.schedule(new JobInfo.Builder(REFRESH, service)
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPeriodic(4 * 60 * 60 * 1000L)
+                    .setPersisted(true)
+                    .build());
+        for (int type : new int[] {1, 2}) {
+            int id = type == 1 ? DOWNLOAD : MANUAL;
+            if (jobs.getPendingJob(id) == null
+                && !"0".equals(lib.value(
+                    "SELECT COUNT(*) FROM episodes WHERE wanted=? AND error=''", String.valueOf(type))))
+                jobs.schedule(new JobInfo.Builder(id, service)
+                        .setRequiredNetworkType(
+                            type == 1 ? JobInfo.NETWORK_TYPE_UNMETERED : JobInfo.NETWORK_TYPE_ANY)
+                        .setPersisted(true)
+                        .build());
+        }
+    }
+    static String failure(Exception e) {
+        if (e instanceof java.io.IOException && e.getMessage() != null
+            && e.getMessage().matches("Server returned HTTP [0-9]+\\."))
+            return e.getMessage();
+        return "Could not complete request. Check connection, feed access and storage.";
+    }
+    static int refreshAll(Podcasts pod) {
+        int failures = 0;
+        try (Cursor c = pod.db.rawQuery("SELECT id FROM feeds", null)) {
+            while (c.moveToNext() && !pod.lib.offline() && !Thread.currentThread().isInterrupted()) {
+                String id = c.getString(0);
+                try {
+                    pod.refresh(id);
+                } catch (Exception e) {
+                    pod.db.execSQL("UPDATE feeds SET error=? WHERE id=?", new Object[] {failure(e), id});
+                    failures++;
+                }
+            }
+        }
+        schedule(pod.lib);
+        pod.lib.changed();
+        return failures;
+    }
+    @Override
+    public boolean onStartJob(JobParameters params) {
+        int id = params.getJobId();
+        work.put(id, executor.submit(() -> {
+            Library lib = Library.get(this);
+            Podcasts p = new Podcasts(lib);
+            if (!lib.offline()) {
+                if (id == REFRESH)
+                    refreshAll(p);
+                else
+                    drain(p, id == MANUAL ? 2 : 1);
+            }
+            if (!Thread.currentThread().isInterrupted()) {
+                lib.changed();
+                jobFinished(params, false);
+            }
+        }));
+        return true;
+    }
+    private void drain(Podcasts p, int type) {
+        try (Cursor c = p.db.rawQuery(
+                 "SELECT id,feed FROM episodes WHERE wanted=? AND error='' ORDER BY published DESC",
+                 new String[] {String.valueOf(type)})) {
+            java.util.Map<String, Integer> remaining = new java.util.HashMap<>();
+            while (c.moveToNext() && !p.lib.offline() && !Thread.currentThread().isInterrupted()) {
+                String id = c.getString(0), feed = c.getString(1);
+                if (type == 1 && remaining.computeIfAbsent(feed, k -> {
+                        int slots = 3;
+                        try (Cursor rows =
+                                 p.db.rawQuery("SELECT id FROM episodes WHERE feed=?", new String[] {k})) {
+                            while (rows.moveToNext() && slots > 0)
+                                if (p.ready(rows.getString(0)))
+                                    slots--;
+                        }
+                        return slots;
+                    }) <= 0)
+                    continue;
+                try {
+                    p.download(id);
+                    if (type == 1)
+                        remaining.put(feed, remaining.get(feed) - 1);
+                } catch (Exception e) {
+                    if (!p.lib.offline() && !Thread.currentThread().isInterrupted())
+                        p.db.execSQL("UPDATE episodes SET error=? WHERE id=?", new Object[] {failure(e), id});
+                }
+            }
+        }
+    }
+    @Override
+    public boolean onStopJob(JobParameters params) {
+        Future<?> f = work.remove(params.getJobId());
+        if (f != null)
+            f.cancel(true);
+        return true;
+    }
+    @Override
+    public void onDestroy() {
+        executor.shutdownNow();
+        super.onDestroy();
+    }
+}

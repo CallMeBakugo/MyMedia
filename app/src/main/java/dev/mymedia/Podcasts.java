@@ -1,0 +1,336 @@
+package dev.mymedia;
+
+import android.content.*;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.net.Uri;
+import android.util.Xml;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.text.*;
+import java.util.*;
+import org.xmlpull.v1.XmlPullParser;
+
+final class Podcasts {
+    final Library lib;
+    final SQLiteDatabase db;
+    private static boolean cleaned;
+    Podcasts(Library lib) {
+        this.lib = lib;
+        db = lib.getWritableDatabase();
+        synchronized (Podcasts.class) {
+            if (!cleaned) {
+                File[] parts = new File(lib.context.getFilesDir(), "podcasts")
+                                   .listFiles((dir, name) -> name.endsWith(".part"));
+                if (parts != null)
+                    for (File part : parts)
+                        part.delete();
+                cleaned = true;
+            }
+        }
+    }
+
+    static void create(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE feeds(id TEXT PRIMARY KEY,url TEXT UNIQUE NOT NULL,title TEXT NOT NULL,"
+            + "automatic INTEGER DEFAULT 0,checked INTEGER DEFAULT 0,error TEXT DEFAULT '',login TEXT "
+            + "DEFAULT '',password TEXT DEFAULT '')");
+        db.execSQL("CREATE TABLE episodes(id TEXT PRIMARY KEY,feed TEXT NOT NULL,title TEXT NOT NULL,url "
+            + "TEXT NOT NULL,"
+            + "published INTEGER,inbox INTEGER,played INTEGER DEFAULT 0,position INTEGER DEFAULT 0,wanted "
+            + "INTEGER DEFAULT 0,error TEXT DEFAULT '')");
+        db.execSQL("CREATE INDEX episode_feed ON episodes(feed,published)");
+        db.execSQL("CREATE TABLE listening(day TEXT,kind TEXT,item TEXT,title TEXT,ms INTEGER NOT NULL,"
+            + "PRIMARY KEY(day,kind,item))");
+        db.execSQL("CREATE TABLE imported_time(item TEXT PRIMARY KEY,month TEXT,title TEXT,ms INTEGER)");
+    }
+    static String hash(String s) {
+        try {
+            byte[] bytes = MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8));
+            StringBuilder out = new StringBuilder();
+            for (byte b : bytes)
+                out.append(String.format(Locale.ROOT, "%02x", b));
+            return out.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+    static URL https(String value) throws IOException {
+        URL url = new URL(value);
+        if (!"https".equalsIgnoreCase(url.getProtocol()) || url.getHost().isEmpty()
+            || url.getUserInfo() != null)
+            throw new IOException("Use an HTTPS feed address without embedded credentials.");
+        return url;
+    }
+    String subscribe(String url, String login, String password, boolean automatic) throws IOException {
+        url = https(url.trim()).toExternalForm();
+        String id = hash(url);
+        db.execSQL("INSERT OR IGNORE INTO feeds(id,url,title) VALUES(?,?,?)",
+            new Object[] {id, url, https(url).getHost()});
+        db.execSQL("UPDATE feeds SET login=?,password=?,automatic=? WHERE id=?",
+            new Object[] {login, password, automatic ? 1 : 0, id});
+        return id;
+    }
+    HttpURLConnection connect(String feed, String address, String range) throws IOException {
+        String[] auth;
+        try (Cursor c = db.rawQuery("SELECT url,login,password FROM feeds WHERE id=?", new String[] {feed})) {
+            if (!c.moveToFirst())
+                throw new IOException("Subscription unavailable.");
+            auth = new String[] {c.getString(0), c.getString(1), c.getString(2)};
+        }
+        URL origin = https(auth[0]), url = https(address);
+        for (int i = 0; i < 8; i++) {
+            if (lib.offline() || Thread.currentThread().isInterrupted())
+                throw new InterruptedIOException();
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(18000);
+            conn.setRequestProperty("User-Agent", "MyMedia/" + BuildConfig.VERSION_NAME);
+            conn.setRequestProperty("Accept-Encoding", "identity");
+            if (range != null)
+                conn.setRequestProperty("Range", range);
+            if (!auth[1].isEmpty() && origin.getHost().equalsIgnoreCase(url.getHost())
+                && origin.getPort() == url.getPort()) {
+                String raw = auth[1] + ":" + auth[2];
+                conn.setRequestProperty("Authorization",
+                    "Basic " + android.util.Base64.encodeToString(raw.getBytes(StandardCharsets.UTF_8), 2));
+            }
+            boolean keep = false;
+            try {
+                int status = conn.getResponseCode();
+                if (status >= 200 && status < 300) {
+                    keep = true;
+                    return conn;
+                }
+                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                    String next = conn.getHeaderField("Location");
+                    if (next == null)
+                        throw new IOException("Redirect missing its destination.");
+                    url = https(new URL(url, next).toString());
+                } else
+                    throw new IOException("Server returned HTTP " + status + ".");
+            } finally {
+                if (!keep)
+                    conn.disconnect();
+            }
+        }
+        throw new IOException("Too many redirects.");
+    }
+    static final class Entry {
+        String title = "", url = "", guid = "";
+        long date;
+    }
+    static final class Feed {
+        String title = "";
+        List<Entry> entries = new ArrayList<>();
+    }
+    static long date(String raw) {
+        try {
+            return java.time.OffsetDateTime.parse(raw).toInstant().toEpochMilli();
+        } catch (Exception ignored) {
+        }
+        for (String pattern : new String[] {
+                 "EEE, dd MMM yyyy HH:mm:ss Z", "dd MMM yyyy HH:mm:ss Z", "EEE, dd MMM yyyy HH:mm Z"}) {
+            try {
+                return new SimpleDateFormat(pattern, Locale.US).parse(raw).getTime();
+            } catch (Exception ignored) {
+            }
+        }
+        return 0;
+    }
+    static XmlPullParser parser(InputStream input) throws Exception {
+        XmlPullParser p = Xml.newPullParser();
+        p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true);
+        p.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false);
+        p.setInput(input, null);
+        return p;
+    }
+    static Feed parse(InputStream input, URL base) throws Exception {
+        Feed result = new Feed();
+        XmlPullParser p = parser(input);
+        Entry e = null;
+        int entryDepth = 0;
+        boolean valid = false;
+        for (int event = p.next(); event != XmlPullParser.END_DOCUMENT; event = p.next()) {
+            String name = p.getName();
+            if (event == XmlPullParser.END_TAG && e != null && p.getDepth() == entryDepth) {
+                if (!e.url.isEmpty())
+                    result.entries.add(e);
+                e = null;
+            }
+            if (event != XmlPullParser.START_TAG)
+                continue;
+            if (p.getDepth() == 1)
+                valid = "rss".equals(name) || "feed".equals(name) || "RDF".equals(name);
+            if ("item".equals(name) || "entry".equals(name)) {
+                e = new Entry();
+                entryDepth = p.getDepth();
+            } else if ("title".equals(name)
+                && (e != null && p.getDepth() == entryDepth + 1
+                    || e == null && p.getDepth() <= 3 && result.title.isEmpty())) {
+                String title = p.nextText().trim();
+                if (e == null)
+                    result.title = title;
+                else
+                    e.title = title;
+            } else if (e != null && p.getDepth() == entryDepth + 1) {
+                if ("guid".equals(name) || "id".equals(name))
+                    e.guid = p.nextText().trim();
+                else if ("pubDate".equals(name) || "published".equals(name)
+                    || ("updated".equals(name) && e.date == 0))
+                    e.date = date(p.nextText().trim());
+                else if ("enclosure".equals(name)
+                    || ("link".equals(name) && "enclosure".equals(p.getAttributeValue(null, "rel")))) {
+                    String raw = p.getAttributeValue(null, "enclosure".equals(name) ? "url" : "href");
+                    if (raw != null && e.url.isEmpty())
+                        try {
+                            e.url = https(new URL(base, raw).toString()).toString();
+                        } catch (IOException ignored) {
+                        }
+                }
+            }
+        }
+        if (!valid)
+            throw new IOException("Expected a podcast RSS or Atom feed.");
+        result.entries.sort((a, b) -> Long.compare(b.date, a.date));
+        return result;
+    }
+    static byte[] read(InputStream in, int limit) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[16384];
+        int n;
+        while ((n = in.read(buffer)) != -1) {
+            if (out.size() + n > limit)
+                throw new IOException("File exceeds size limit.");
+            out.write(buffer, 0, n);
+        }
+        return out.toByteArray();
+    }
+    void refresh(String id) throws Exception {
+        String address = lib.value("SELECT url FROM feeds WHERE id=?", id);
+        HttpURLConnection conn = connect(id, address, null);
+        Feed data;
+        try (InputStream in = conn.getInputStream()) {
+            data = parse(new ByteArrayInputStream(read(in, 16 << 20)), conn.getURL());
+        } finally {
+            conn.disconnect();
+        }
+        merge(id, address, data);
+    }
+    void merge(String id, String address, Feed data) throws IOException {
+        db.beginTransaction();
+        try {
+            if (lib.value("SELECT id FROM feeds WHERE id=?", id).isEmpty())
+                return;
+            boolean first = "0".equals(lib.value("SELECT checked FROM feeds WHERE id=?", id));
+            boolean auto = "1".equals(lib.value("SELECT automatic FROM feeds WHERE id=?", id));
+            int count = 0;
+            Set<String> seen = new HashSet<>();
+            for (Entry e : data.entries) {
+                String key = episodeId(id, e.guid, e.url);
+                if (!seen.add(key))
+                    continue;
+                int inbox = !first || count < 3 ? 1 : 0;
+                db.execSQL("INSERT OR IGNORE INTO episodes(id,feed,title,url,published,inbox,wanted) "
+                        + "VALUES(?,?,?,?,?,?,?)",
+                    new Object[] {key, id, e.title, e.url, e.date, inbox, auto ? inbox : 0});
+                db.execSQL("UPDATE episodes SET title=?,url=?,published=? WHERE id=?",
+                    new Object[] {e.title, e.url, e.date, key});
+                count++;
+            }
+            db.execSQL("UPDATE feeds SET title=?,checked=?,error='' WHERE id=?",
+                new Object[] {data.title.isEmpty() ? https(address).getHost() : data.title,
+                    System.currentTimeMillis(), id});
+            db.execSQL("UPDATE episodes SET error='' WHERE feed=? AND wanted>0", new Object[] {id});
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+    static String episodeId(String feed, String guid, String url) {
+        return "pod:" + hash(feed + "\n" + (guid == null || guid.isEmpty() ? url : guid));
+    }
+    File file(String id) {
+        if (!id.matches("pod:[0-9a-f]{64}"))
+            throw new IllegalArgumentException("Invalid episode ID");
+        return new File(lib.context.getFilesDir(), "podcasts/" + id.substring(4));
+    }
+    Set<String> copies() {
+        Set<String> ids = new HashSet<>();
+        File[] files = new File(lib.context.getFilesDir(), "podcasts").listFiles();
+        if (files != null)
+            for (File file : files)
+                if (file.getName().matches("[0-9a-f]{64}") && file.length() > 0)
+                    ids.add("pod:" + file.getName());
+        return ids;
+    }
+    boolean ready(String id) {
+        return file(id).length() > 0;
+    }
+    Track episode(String id) {
+        try (Cursor c = db.rawQuery(
+                 "SELECT e.title,f.title,e.position FROM episodes e JOIN feeds f ON f.id=e.feed WHERE e.id=?",
+                 new String[] {id})) {
+            if (!c.moveToFirst())
+                throw new IllegalArgumentException("Episode unavailable.");
+            Track t = new Track();
+            t.id = id;
+            t.title = c.getString(0);
+            t.artist = c.getString(1);
+            t.resumeMs = c.getLong(2);
+            return t;
+        }
+    }
+    HttpURLConnection audio(String id, String range) throws IOException {
+        try (Cursor c = db.rawQuery("SELECT feed,url FROM episodes WHERE id=?", new String[] {id})) {
+            if (!c.moveToFirst())
+                throw new IOException("Episode unavailable.");
+            return connect(c.getString(0), c.getString(1), range);
+        }
+    }
+    void download(String id) throws Exception {
+        File dest = file(id);
+        dest.getParentFile().mkdirs();
+        if (!ready(id)) {
+            HttpURLConnection conn = audio(id, null);
+            File tmp = File.createTempFile("episode-", ".part", dest.getParentFile());
+            try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(tmp)) {
+                long count = 0;
+                int n;
+                byte[] buf = new byte[65536];
+                while ((n = in.read(buf)) != -1) {
+                    if (lib.offline() || Thread.currentThread().isInterrupted())
+                        throw new InterruptedIOException();
+                    out.write(buf, 0, n);
+                    count += n;
+                }
+                if (count == 0 || conn.getContentLengthLong() >= 0 && conn.getContentLengthLong() != count)
+                    throw new EOFException();
+                out.getFD().sync();
+                synchronized (Podcasts.class) {
+                    if (Arrays.asList("1", "2").contains(
+                            lib.value("SELECT wanted FROM episodes WHERE id=?", id))
+                        && !tmp.renameTo(dest))
+                        throw new IOException("Could not finish download.");
+                }
+            } finally {
+                conn.disconnect();
+                tmp.delete();
+            }
+        }
+        db.execSQL("UPDATE episodes SET wanted=0,error='' WHERE id=?", new Object[] {id});
+    }
+    void remove(String id, boolean finished) {
+        synchronized (Podcasts.class) {
+            db.execSQL("UPDATE episodes SET wanted=0,error=''"
+                    + (finished ? ",played=1,inbox=0,position=0" : "") + " WHERE id=?",
+                new Object[] {id});
+            File copy = file(id);
+            if (copy.exists() && !copy.delete())
+                db.execSQL(
+                    "UPDATE episodes SET error='Could not remove download' WHERE id=?", new Object[] {id});
+        }
+    }
+}
