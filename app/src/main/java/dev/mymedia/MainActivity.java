@@ -299,7 +299,7 @@ public final class MainActivity extends Activity {
         pad(heading, 16, 9);
         root.addView(heading);
         ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.record);
+        logo.setImageResource(R.mipmap.ic_launcher);
         heading.addView(logo, dp(34), dp(34));
         gap(heading, 8);
         weight(heading, label("MyMedia", 19, INK, true));

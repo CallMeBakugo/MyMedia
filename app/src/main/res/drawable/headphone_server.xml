@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+
+    <!-- The headband and cushions form one silhouette at launcher size. -->
+    <path android:fillColor="#ADE4C5" android:pathData="
+        M54,28 C38.8,28 27,39.8 27,55 V60
+        C27,65 29.5,69.5 33.3,71.8
+        C35.4,73 38,71.5 37.7,68.9 L36.4,55.6
+        C36.1,53.3 34.7,52 32.6,52
+        C34.1,41.7 42.4,33.7 54,33.7
+        C65.6,33.7 73.9,41.7 75.4,52
+        C73.3,52 71.9,53.3 71.6,55.6 L70.3,68.9
+        C70,71.5 72.6,73 74.7,71.8 C78.5,69.5 81,65 81,60 V55
+        C81,39.8 69.2,28 54,28 Z"/>
+
+    <!-- Openings in the two rack faces stay visible when Android tints the mark. -->
+    <path android:fillColor="#F3BD84" android:fillType="evenOdd" android:pathData="
+        M43,50 H65 Q68,50 68,53 V58 Q68,61 65,61 H43 Q40,61 40,58 V53 Q40,50 43,50 Z
+        M45.5,53.6 a1.9,1.9 0,1 0,0 3.8 a1.9,1.9 0,1 0,0 -3.8 Z
+        M57,54 H62.5 a1.5,1.5 0,0 1,0 3 H57 a1.5,1.5 0,0 1,0 -3 Z
+        M43,64 H65 Q68,64 68,67 V72 Q68,75 65,75 H43 Q40,75 40,72 V67 Q40,64 43,64 Z
+        M45.5,67.6 a1.9,1.9 0,1 0,0 3.8 a1.9,1.9 0,1 0,0 -3.8 Z
+        M57,68 H62.5 a1.5,1.5 0,0 1,0 3 H57 a1.5,1.5 0,0 1,0 -3 Z"/>
+</vector>
