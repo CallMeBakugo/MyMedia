@@ -1,6 +1,12 @@
+<img src="docs/launcher.png" alt="MyMedia Android launcher icon" width="104" height="104">
+
 # MyMedia
 
-MyMedia is a media player for GrapheneOS and Android 11+. Music combines phone audio with Jellyfin music. Videos opens local folders and the Jellyfin movie and TV libraries you choose.
+Keep a gym playlist and a few episodes on your phone, then stream the rest of your Jellyfin library at home. MyMedia plays local files, Jellyfin music and video, and podcasts. Download the originals you want for a trip, play them in airplane mode, and remove the phone copies when you need the space.
+
+Runs on GrapheneOS and Android 11 or newer. Download the signed APK from [GitHub Releases](https://github.com/CallMeBakugo/MyMedia/releases/latest), or paste `https://github.com/CallMeBakugo/MyMedia` into **Add App** in Obtainium to receive updates.
+
+**On phone** shows what you can play locally. **Offline** also pauses downloads and limits playback to available files. Before you leave, open **Settings → Ready for travel** to check music, movies, subtitles and podcast episodes.
 
 ## First launch
 
@@ -40,14 +46,6 @@ Use a title’s **⋯ → Download** to save it. The first video download opens 
 
 Music and video playback run in Android foreground media services with media controls. Leaving the app or locking the screen during playback keeps the audio playing. Active streams request the appropriate CPU and Wi-Fi wake mode. Use **Library** or Back in the video player to stop and save your place. System audio focus, unplugging headphones, explicit pause, and force-stop retain their normal behavior.
 
-## Build
-
-Open the project in Android Studio or use the included Gradle wrapper with Android SDK platform 37 and a JDK supported by Gradle 9.9. Run `./gradlew :app:assembleDebug` for a development APK or `./gradlew :app:assembleRelease` for an unsigned release APK.
-
-The app uses AndroidX Media3 for playback, Android's document picker for the shared download folder, and authenticated Jellyfin REST requests. This version direct-plays original audio and video. The release APK includes the audio fallback for arm64-v8a, armeabi-v7a, x86 and x86_64. The Jellyfin certificate must be trusted by Android.
-
-The native decoder binaries are included for ordinary Gradle builds. To rebuild them on Linux, install Android NDK r28c, set `ANDROID_NDK_HOME` to its directory, and run `third_party/media3-ffmpeg/build-audio.sh`. The script verifies the FFmpeg 6.1.7 source archive before compiling. It also accepts an absolute `FFMPEG_ARCHIVE` path for offline builds. AndroidX bridge sources are from the [Media3 1.8.0 FFmpeg module](https://github.com/androidx/media/tree/1.8.0/libraries/decoder_ffmpeg). The release includes FFmpeg’s source archive. The APK contains the Apache and LGPL license texts under assets/licenses. To run the codec and ReplayGain instrumentation checks on a connected test device, use `./gradlew :app:connectedDebugAndroidTest`.
-
 ## Podcasts and travel
 
 Open **Podcasts → Add** to subscribe to an HTTPS RSS or Atom audio feed. For Patreon creators who offer private RSS, copy the personal link from the creator’s membership page. Feeds using HTTP Basic authentication have optional username and password fields. Subscription refresh runs roughly every four hours when Android permits it. **Podcasts → ⋯ → Refresh now** checks immediately while online. **Shows** displays each feed’s last check or error.
@@ -63,3 +61,11 @@ A subscription initially puts its three newest episodes in **Inbox**. Earlier ep
 Use **Podcasts → ⋯ → Import AntennaPod database** with the SQLite database from AntennaPod’s database export to carry over compatible feed subscriptions, episode positions, played flags and recorded listening durations. Repeat imports preserve totals without double counting. AntennaPod attributes an episode’s recorded duration to its last-played month, so imported monthly figures use that convention. Daily streaks use activity recorded by MyMedia. OPML is also supported for subscription-only imports.
 
 **Settings → Back up MyMedia** exports a passphrase-encrypted file through Android’s document picker. It includes settings, queues, cached Jellyfin metadata, watch and listening history, daily streaks, subscriptions, and private podcast feed access. Keep the file and passphrase for **Restore MyMedia** on another install. Restore merges library history and reinstates saved preferences and queues. On a new phone sign in to Jellyfin, grant media access, choose folders and download desired copies again. Media files and Android folder permissions stay on their original device.
+
+## Build
+
+Open the project in Android Studio or use the included Gradle wrapper with Android SDK platform 37 and a JDK supported by Gradle 9.9. Run `./gradlew :app:assembleDebug` for a development APK or `./gradlew :app:assembleRelease` for an unsigned release APK.
+
+The app uses AndroidX Media3 for playback, Android's document picker for the shared download folder, and authenticated Jellyfin REST requests. This version direct-plays original audio and video. The release APK includes the audio fallback for arm64-v8a, armeabi-v7a, x86 and x86_64. The Jellyfin certificate must be trusted by Android.
+
+The native decoder binaries are included for ordinary Gradle builds. To rebuild them on Linux, install Android NDK r28c, set `ANDROID_NDK_HOME` to its directory, and run `third_party/media3-ffmpeg/build-audio.sh`. The script verifies the FFmpeg 6.1.7 source archive before compiling. It also accepts an absolute `FFMPEG_ARCHIVE` path for offline builds. AndroidX bridge sources are from the [Media3 1.8.0 FFmpeg module](https://github.com/androidx/media/tree/1.8.0/libraries/decoder_ffmpeg). The release includes FFmpeg’s source archive. The APK contains the Apache and LGPL license texts under assets/licenses. To run the codec and ReplayGain instrumentation checks on a connected test device, use `./gradlew :app:connectedDebugAndroidTest`.
