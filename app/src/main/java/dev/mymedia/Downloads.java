@@ -18,14 +18,20 @@ public final class Downloads extends JobService {
     private static boolean active;
     private volatile int generation;
     static void queue(Library lib, List<Track> tracks, String tree) {
+        queue(lib, tracks, tree, Collections.emptyMap());
+    }
+    static void queue(
+        Library lib, List<Track> tracks, String tree, Map<String, org.json.JSONArray> captions) {
         SQLiteDatabase db = lib.getWritableDatabase();
         db.beginTransaction();
         try {
             for (Track t : tracks)
-                if (t.remote() && !lib.readable(lib.saved(t.id))) {
-                    db.execSQL("INSERT OR IGNORE INTO jobs(id,tree) VALUES(?,?)", new Object[] {t.id, tree});
-                    db.execSQL("UPDATE jobs SET tree=?,error='' WHERE id=? AND error<>''",
-                        new Object[] {tree, t.id});
+                if (t.remote() && (!lib.readable(lib.saved(t.id)) || !VideoCaptions.complete(lib, t.id))) {
+                    String selected = captions.getOrDefault(t.id, new org.json.JSONArray()).toString();
+                    db.execSQL("INSERT OR IGNORE INTO jobs(id,tree,captions) VALUES(?,?,?)",
+                        new Object[] {t.id, tree, selected});
+                    db.execSQL("UPDATE jobs SET tree=?,captions=?,error='' WHERE id=? AND error<>''",
+                        new Object[] {tree, selected, t.id});
                 }
             db.setTransactionSuccessful();
         } finally {
@@ -111,15 +117,36 @@ public final class Downloads extends JobService {
     static String message(Exception e) {
         return e.getLocalizedMessage() == null ? "Transfer failed. Try again." : e.getLocalizedMessage();
     }
-    private void guard(Library lib, int run, String scope) throws IOException {
+    private void guard(Library lib, int run, String scope, Track item) throws IOException {
         if (run != generation || lib.offline() || !scope.equals(lib.scope()))
             throw new InterruptedIOException("Transfer paused");
+        if (item.video && !lib.videoLibraries().contains(item.libraryId))
+            throw new IOException("Enable this video library to resume downloading.");
     }
     private void copy(Library lib, String id, int run) throws Exception {
         Track t = lib.track(id);
         Jellyfin api = new Jellyfin(lib);
         if (!id.startsWith("jf:" + api.scope + ":"))
             throw new IOException("Account changed");
+        org.json.JSONArray caps =
+            new org.json.JSONArray(lib.value("SELECT captions FROM jobs WHERE id=?", id));
+        guard(lib, run, api.scope, t);
+        if (t.video) {
+            VideoCaptions.fetch(api, t, caps);
+            // Repair missing sidecars without writing another multi-gigabyte video.
+            if (lib.readable(lib.saved(id))) {
+                SQLiteDatabase db = lib.getWritableDatabase();
+                db.beginTransaction();
+                try {
+                    db.execSQL("UPDATE copies SET captions=? WHERE id=?", new Object[] {caps.toString(), id});
+                    db.delete("jobs", "id=?", new String[] {id});
+                    db.setTransactionSuccessful();
+                } finally {
+                    db.endTransaction();
+                }
+                return;
+            }
+        }
         File dir = new File(getFilesDir(), "transfers");
         dir.mkdirs();
         String key = UUID.nameUUIDFromBytes(id.getBytes("UTF-8")).toString();
@@ -153,18 +180,19 @@ public final class Downloads extends JobService {
                 byte[] b = new byte[65536];
                 int n;
                 while ((n = in.read(b)) != -1) {
-                    guard(lib, run, api.scope);
+                    guard(lib, run, api.scope, t);
                     out.write(b, 0, n);
                     count += n;
                 }
                 out.getFD().sync();
             }
-            if ((length >= 0 && count != length) || file.length() == 0)
+            if ((length >= 0 && count != length) || file.length() == 0
+                || (t.video && t.bytes > 0 && file.length() != t.bytes))
                 throw new EOFException("Incomplete download. Tap to retry.");
         } finally {
             c.disconnect();
         }
-        guard(lib, run, api.scope);
+        guard(lib, run, api.scope, t);
         ContentResolver resolver = getContentResolver();
         String stale = lib.value("SELECT partial FROM jobs WHERE id=?", id);
         if (!stale.isEmpty())
@@ -178,12 +206,14 @@ public final class Downloads extends JobService {
         String ext = t.ext.toLowerCase(Locale.ROOT);
         if (!ext.matches("[a-z0-9]{1,8}"))
             ext = "audio";
-        String name = (t.artist + " - " + t.title).replaceAll("[\\p{Cntrl}/\\\\:*?\"<>|]", "_");
+        String name = (t.video ? (t.series.isEmpty() ? t.title : t.series + " - " + t.episodeName())
+                               : t.artist + " - " + t.title)
+                          .replaceAll("[\\p{Cntrl}/\\\\:*?\"<>|]", "_");
         if (name.length() > 100)
             name = name.substring(0, 100);
         String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
         if (mime == null)
-            mime = "audio/" + ext;
+            mime = (t.video ? "video/" : "audio/") + ext;
         Uri dest = DocumentsContract.createDocument(resolver, parent, mime, name + "." + ext);
         if (dest == null)
             throw new IOException("Choose a writable download folder.");
@@ -197,14 +227,15 @@ public final class Downloads extends JobService {
                 byte[] b = new byte[65536];
                 int n;
                 while ((n = in.read(b)) != -1) {
-                    guard(lib, run, api.scope);
+                    guard(lib, run, api.scope, t);
                     out.write(b, 0, n);
                 }
             }
-            guard(lib, run, api.scope);
+            guard(lib, run, api.scope, t);
             db.beginTransaction();
             try {
-                db.execSQL("INSERT OR REPLACE INTO copies VALUES(?,?)", new Object[] {id, dest.toString()});
+                db.execSQL("INSERT OR REPLACE INTO copies(id,uri,captions) VALUES(?,?,?)",
+                    new Object[] {id, dest.toString(), caps.toString()});
                 db.delete("jobs", "id=?", new String[] {id});
                 db.setTransactionSuccessful();
             } finally {

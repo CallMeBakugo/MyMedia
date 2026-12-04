@@ -20,6 +20,9 @@ public final class MainActivity extends Activity {
     static final int BG = 0xff101817, PANEL = 0xff1a2725, CARD = 0xff263632, INK = 0xfff0f5ee,
                      MUTED = 0xffa8bbb3, MINT = 0xffade4c5, AMBER = 0xfff3bd84;
     Library lib;
+    TravelLibrary travel;
+    String videoTab = "Phone";
+    List<Track> serverVideos = new ArrayList<>();
     Covers covers;
     MusicService music;
     final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -64,7 +67,9 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         lib = Library.get(this);
         covers = new Covers(lib);
+        travel = new TravelLibrary(this);
         if (state != null) {
+            videoTab = state.getString("videoTab", "Phone");
             page = state.getString("page", "Music");
             source = state.getString("source", "All");
             group = state.getString("group", "Albums");
@@ -86,6 +91,7 @@ public final class MainActivity extends Activity {
     }
     protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
+        b.putString("videoTab", videoTab);
         b.putString("page", page);
         b.putString("source", source);
         b.putString("group", group);
@@ -103,6 +109,7 @@ public final class MainActivity extends Activity {
             bindService(new Intent(this, MusicService.class).setAction("local"), binding, BIND_AUTO_CREATE);
         refresh();
         Downloads.schedule(lib);
+        WatchSync.schedule(lib);
     }
     protected void onStop() {
         started = false;
@@ -195,16 +202,25 @@ public final class MainActivity extends Activity {
     }
     protected void onActivityResult(int req, int result, Intent data) {
         super.onActivityResult(req, result, data);
-        if (result != RESULT_OK || data == null || data.getData() == null)
+        if (result != RESULT_OK || data == null || data.getData() == null) {
+            if (req == 13)
+                travel.folderCancelled();
             return;
+        }
         Uri uri = data.getData();
-        if (req == 11) {
+        if (req == 11 || req == 13) {
             try {
                 final int grant =
                     Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
                 if ((data.getFlags() & grant) != grant)
                     throw new SecurityException("A writable folder is required.");
                 getContentResolver().takePersistableUriPermission(uri, grant);
+                if (req == 13) {
+                    lib.prefs.edit().putString("videoTree", uri.toString()).apply();
+                    screen();
+                    travel.folderReady();
+                    return;
+                }
                 lib.prefs.edit().putString("tree", uri.toString()).putBoolean("introduced", true).apply();
                 screen();
                 if (!permitted(false))
@@ -253,14 +269,16 @@ public final class MainActivity extends Activity {
         io.execute(() -> {
             Map<String, String> copies = lib.available();
             Map<String, String> states = lib.jobStates();
-            List<Track> r = lib.remoteTracks();
-            List<Track> a = lib.device(false, copies.values()), v = lib.device(true, Collections.emptyList());
+            List<Track> r = lib.remoteTracks(false);
+            List<Track> a = lib.device(false, copies.values()), v = lib.device(true, copies.values());
             runOnUiThread(() -> {
                 if (isDestroyed() || version != refreshVersion)
                     return;
                 saved = copies;
                 jobs = states;
-                remote = r;
+                remote = new ArrayList<>();
+                serverVideos = new ArrayList<>();
+                for (Track item : r) (item.video ? serverVideos : remote).add(item);
                 audio = a;
                 videos = v;
                 loaded = true;
@@ -338,6 +356,13 @@ public final class MainActivity extends Activity {
             title.addView(
                 action(search.isEmpty() ? "Search" : "Find •", "Search library", this::find, false));
         gap(body, 8);
+        if (vid) {
+            travel.tabs();
+            if (!videoTab.equals("Phone")) {
+                travel.render();
+                return;
+            }
+        }
         if (!vid) {
             LinearLayout chips = line();
             body.addView(chips);
@@ -402,22 +427,27 @@ public final class MainActivity extends Activity {
                         syncing ? "Refreshing…" : "Refresh Jellyfin", "Refresh library", this::sync, false));
             }
         } else {
-            list = new ListView(this);
-            list.setDivider(null);
-            list.setSelector(android.R.color.transparent);
-            adapter = new RowAdapter();
-            list.setAdapter(adapter);
-            stretch(body, list);
-            list.setOnItemClickListener((parent, v, p, id) -> select(rows.get(p)));
-            list.setOnItemLongClickListener((parent, v, p, id) -> {
-                Row row = rows.get(p);
-                if (!vid && !row.group)
-                    trackActions(row.tracks.get(0));
-                else if (!vid)
-                    groupActions(row);
-                return true;
-            });
+            showRows(vid);
         }
+    }
+    void showRows(boolean vid) {
+        list = new ListView(this);
+        list.setDivider(null);
+        list.setSelector(android.R.color.transparent);
+        adapter = new RowAdapter();
+        list.setAdapter(adapter);
+        stretch(body, list);
+        list.setOnItemClickListener((parent, v, p, id) -> select(rows.get(p)));
+        list.setOnItemLongClickListener((parent, v, p, id) -> {
+            Row row = rows.get(p);
+            if (vid && !row.group && row.tracks.get(0).remote())
+                travel.options(row.tracks.get(0));
+            else if (!vid && !row.group)
+                trackActions(row.tracks.get(0));
+            else if (!vid)
+                groupActions(row);
+            return true;
+        });
     }
     static class Row {
         String title, sub, key;
@@ -549,10 +579,12 @@ public final class MainActivity extends Activity {
             title.setText(r.title);
             sub.setText(r.sub);
             covers.show(art, r.tracks.get(0));
-            more.setText(r.group ? "›" : page.equals("Videos") ? "▷" : "⋯");
+            more.setText(r.group ? "›" : page.equals("Videos") && !r.tracks.get(0).remote() ? "▷" : "⋯");
             more.setContentDescription(r.group ? "Open " + r.title : "Options for " + r.title);
             more.setOnClickListener(v -> {
-                if (r.group || page.equals("Videos"))
+                if (page.equals("Videos") && !r.group && r.tracks.get(0).remote())
+                    travel.options(r.tracks.get(0));
+                else if (r.group || page.equals("Videos"))
                     select(r);
                 else
                     trackActions(r.tracks.get(0));
@@ -566,7 +598,9 @@ public final class MainActivity extends Activity {
             detailTitle = r.title;
             list = null;
             screen();
-        } else if (page.equals("Videos"))
+        } else if (page.equals("Videos") && r.tracks.get(0).remote())
+            travel.play(r.tracks.get(0), false);
+        else if (page.equals("Videos"))
             openVideo(Uri.parse(r.tracks.get(0).uri));
         else
             play(shown, shown.indexOf(r.tracks.get(0)));
@@ -770,6 +804,9 @@ public final class MainActivity extends Activity {
                 try {
                     if (!DocumentsContract.deleteDocument(getContentResolver(), Uri.parse(lib.saved(t.id))))
                         throw new java.io.IOException("File could not be removed.");
+                    org.json.JSONArray caps = VideoCaptions.saved(lib, t.id);
+                    for (int i = 0; i < caps.length(); i++)
+                        VideoCaptions.file(lib, t.id, caps.optJSONObject(i)).delete();
                     lib.getWritableDatabase().delete("copies", "id=?", new String[] {t.id});
                     lib.changed();
                 } catch (Exception e) {
@@ -780,7 +817,10 @@ public final class MainActivity extends Activity {
             .show();
     }
     String folderLabel() {
-        String tree = lib.prefs.getString("tree", "");
+        return folderLabel("tree");
+    }
+    String folderLabel(String key) {
+        String tree = lib.prefs.getString(key, "");
         if (tree.isEmpty())
             return "Choose folder";
         String id = DocumentsContract.getTreeDocumentId(Uri.parse(tree));
@@ -793,8 +833,10 @@ public final class MainActivity extends Activity {
             Downloads.suspend(lib);
             if (music != null)
                 music.enforceOffline(saved.keySet());
-        } else
+        } else {
             Downloads.schedule(lib);
+            WatchSync.schedule(lib);
+        }
         detail = "";
         screen();
     }
@@ -806,8 +848,9 @@ public final class MainActivity extends Activity {
         s.addView(label("Settings", 28, INK, true));
         gap(s, 14);
         setting(s, "Playback", "Offline mode",
-            lib.offline() ? "On · only music on this phone" : "Off · downloads play first", this::offline);
+            lib.offline() ? "On · only media on this phone" : "Off · downloads play first", this::offline);
         setting(s, "Downloads", "Save music to", folderLabel(), this::folder);
+        setting(s, "", "Save videos to", folderLabel("videoTree"), travel::folder);
         int failed = 0;
         for (String error : jobs.values())
             if (!error.isEmpty())
@@ -819,6 +862,10 @@ public final class MainActivity extends Activity {
         setting(s, "Jellyfin", lib.scope().isEmpty() ? "Connect server" : "Server account",
             lib.prefs.getString("server", "Sign in to your music library"), this::login);
         if (!lib.scope().isEmpty()) {
+            String pending = lib.value("SELECT COUNT(*) FROM watch WHERE scope=? AND dirty=1", lib.scope());
+            if (!"0".equals(pending))
+                s.addView(label(pending + " watch updates waiting to sync", 13, AMBER, false));
+            setting(s, "", "Video libraries", lib.videoLibraries().size() + " selected", travel::libraries);
             s.addView(action(syncing ? "Refreshing…" : "Refresh music library", "Refresh music library",
                 this::sync, false));
             if (!status.isEmpty())
@@ -841,6 +888,7 @@ public final class MainActivity extends Activity {
                                     .remove("server")
                                     .remove("user")
                                     .apply();
+                                serverVideos.clear();
                                 remote.clear();
                                 saved.clear();
                                 refresh();
@@ -944,9 +992,9 @@ public final class MainActivity extends Activity {
         net.execute(() -> {
             String msg;
             try {
-                List<Track> tracks = api.catalog();
+                List<Track> tracks = api.catalog(null);
                 if (!lib.offline() && api.scope.equals(lib.scope()))
-                    lib.replace(api.scope, tracks);
+                    lib.replace(api.scope, tracks, false);
                 msg = tracks.size() + " Jellyfin songs";
             } catch (Exception e) {
                 msg = Downloads.message(e);

@@ -7,7 +7,15 @@ import org.json.JSONObject;
 final class Track {
     String id = "", title = "", artist = "", album = "", albumArtist = "", albumId = "", ext = "", uri = "",
            folder = "", image = "";
-    long duration, bytes;
+    String libraryId = "", seriesId = "", series = "", sourceId = "";
+    org.json.JSONArray captions = new org.json.JSONArray();
+    long duration, bytes, resumeMs, lastPlayed;
+    boolean watched;
+    String episodeName() {
+        return seriesId.isEmpty()
+            ? title
+            : String.format(java.util.Locale.ROOT, "S%02d E%02d · %s", disc, number, title);
+    }
     int disc, number;
     boolean favorite, video;
     boolean remote() {
@@ -37,7 +45,15 @@ final class Track {
             .put("disc", disc)
             .put("number", number)
             .put("favorite", favorite)
-            .put("video", video);
+            .put("video", video)
+            .put("libraryId", libraryId)
+            .put("seriesId", seriesId)
+            .put("series", series)
+            .put("sourceId", sourceId)
+            .put("captions", captions)
+            .put("resumeMs", resumeMs)
+            .put("watched", watched)
+            .put("lastPlayed", lastPlayed);
     }
     static Track from(JSONObject j) {
         Track t = new Track();
@@ -57,6 +73,15 @@ final class Track {
         t.number = j.optInt("number");
         t.favorite = j.optBoolean("favorite");
         t.video = j.optBoolean("video");
+        t.libraryId = j.optString("libraryId");
+        t.seriesId = j.optString("seriesId");
+        t.series = j.optString("series");
+        t.sourceId = j.optString("sourceId");
+        if (j.optJSONArray("captions") != null)
+            t.captions = j.optJSONArray("captions");
+        t.resumeMs = j.optLong("resumeMs");
+        t.watched = j.optBoolean("watched");
+        t.lastPlayed = j.optLong("lastPlayed");
         return t;
     }
 }

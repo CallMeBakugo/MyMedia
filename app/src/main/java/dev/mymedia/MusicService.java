@@ -34,7 +34,10 @@ public final class MusicService extends MediaSessionService {
         super.onCreate();
         lib = Library.get(this);
         player = new ExoPlayer.Builder(this)
-                     .setMediaSourceFactory(new DefaultMediaSourceFactory(() -> new TrackSource(lib)))
+                     .setWakeMode(C.WAKE_MODE_LOCAL)
+                     .setMediaSourceFactory(new DefaultMediaSourceFactory(() -> new TrackSource(lib))
+                             .setLoadErrorHandlingPolicy(
+                                 new androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(8)))
                      .build();
         player.setAudioAttributes(AudioAttributes.DEFAULT, true);
         player.setHandleAudioBecomingNoisy(true);
@@ -43,6 +46,7 @@ public final class MusicService extends MediaSessionService {
                 .setSessionActivity(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                 .build();
+        addSession(session);
         try {
             JSONArray saved = new JSONArray(lib.prefs.getString("queue", "[]"));
             List<Track> list = new ArrayList<>();
@@ -58,10 +62,18 @@ public final class MusicService extends MediaSessionService {
                 savePosition();
             }
             public void onMediaItemTransition(MediaItem item, int reason) {
+                updateWakeMode();
                 savePosition();
             }
         });
+        updateWakeMode();
         timer.postDelayed(bookmark, 5000);
+    }
+    private void updateWakeMode() {
+        Track t = current();
+        player.setWakeMode(t != null && t.remote() && lib.saved(t.id).isEmpty() && !lib.offline()
+                ? C.WAKE_MODE_NETWORK
+                : C.WAKE_MODE_LOCAL);
     }
     void play(List<Track> list, int index) {
         setQueue(list, index, 0, true);

@@ -1,33 +1,63 @@
 package dev.mymedia;
-
 import android.app.*;
-import android.content.Intent;
+import android.content.*;
 import android.net.Uri;
-import android.os.Bundle;
+import android.os.*;
 import android.view.*;
 import android.widget.*;
 import androidx.media3.common.*;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.PlayerView;
-import java.util.*;
+import java.util.UUID;
 
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public final class VideoActivity extends Activity {
-    private ExoPlayer player;
     private PlayerView view;
-    private Uri file, subtitle;
-    private boolean resume = true;
+    private ExoPlayer player;
+    private VideoService service;
+    private boolean bound;
+    private String requestKey;
+    private Uri pickedSubtitle;
+    private final Player.Listener errors = new Player.Listener() {
+        public void onPlayerError(PlaybackException e) {
+            if (!isFinishing())
+                new AlertDialog.Builder(VideoActivity.this)
+                    .setTitle("Video playback failed")
+                    .setMessage(e.getErrorCodeName())
+                    .setPositiveButton("Close", (d, w) -> finish())
+                    .show();
+        }
+    };
+    private final ServiceConnection connection = new ServiceConnection() {
+        public void onServiceConnected(ComponentName n, IBinder b) {
+            service = ((VideoService.Local) b).service();
+            try {
+                service.open(getIntent(), requestKey);
+                player = service.player;
+                view.setPlayer(player);
+                player.addListener(errors);
+                if (pickedSubtitle != null) {
+                    service.chooseSubtitle(pickedSubtitle);
+                    pickedSubtitle = null;
+                }
+            } catch (Exception e) {
+                Toast.makeText(VideoActivity.this, Downloads.message(e), Toast.LENGTH_LONG).show();
+                finish();
+            }
+        }
+        public void onServiceDisconnected(ComponentName n) {
+            service = null;
+            player = null;
+            view.setPlayer(null);
+        }
+    };
     public void onCreate(Bundle b) {
         super.onCreate(b);
-        file = getIntent().getData();
-        if (file == null || !"content".equals(file.getScheme())) {
-            finish();
-            return;
-        }
-        if (b != null) {
-            subtitle = b.getParcelable("sub");
-            resume = b.getBoolean("resume", true);
-        }
+        requestKey = b != null ? b.getString("requestKey") : getIntent().getStringExtra("requestKey");
+        if (b != null && b.getString("id") != null)
+            getIntent().putExtra("id", b.getString("id"));
+        if (requestKey == null)
+            requestKey = UUID.randomUUID().toString();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout frame = new FrameLayout(this);
         view = new PlayerView(this);
@@ -74,79 +104,47 @@ public final class VideoActivity extends Activity {
         getWindow().getInsetsController().hide(WindowInsets.Type.systemBars());
         getWindow().getInsetsController().setSystemBarsBehavior(
             WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-
     }
+
     protected void onStart() {
         super.onStart();
-        if (file == null)
-            return;
-        player = new ExoPlayer.Builder(this).build();
-        player.setAudioAttributes(new AudioAttributes.Builder()
-                                      .setUsage(C.USAGE_MEDIA)
-                                      .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                                      .build(),
-            true);
-        player.setHandleAudioBecomingNoisy(true);
-        view.setPlayer(player);
-        player.addListener(new Player.Listener() {
-            public void onPlayerError(PlaybackException e) {
-                new AlertDialog.Builder(VideoActivity.this)
-                    .setTitle("Video playback failed")
-                    .setMessage(e.getErrorCodeName())
-                    .setPositiveButton("Close", (d, w) -> finish())
-                    .show();
-            }
-        });
-        load(getPreferences(0).getLong(file.toString(), 0));
+        Intent intent = new Intent(this, VideoService.class);
+        startService(intent);
+        bound = bindService(intent.setAction("local"), connection, BIND_AUTO_CREATE);
     }
-    private void load(long position) {
-        MediaItem.Builder item = new MediaItem.Builder().setUri(file);
-        if (subtitle != null) {
-            String name = subtitle.getLastPathSegment();
-            String type = getContentResolver().getType(subtitle);
-            if (name != null) {
-                String lower = name.toLowerCase(Locale.ROOT);
-                if (lower.endsWith(".vtt"))
-                    type = MimeTypes.TEXT_VTT;
-                else if (lower.endsWith(".ass") || lower.endsWith(".ssa"))
-                    type = MimeTypes.TEXT_SSA;
-                else if (lower.endsWith(".srt"))
-                    type = MimeTypes.APPLICATION_SUBRIP;
-            }
-            if (type == null || type.equals("text/plain") || type.equals("application/octet-stream"))
-                type = MimeTypes.APPLICATION_SUBRIP;
-            item.setSubtitleConfigurations(
-                Collections.singletonList(new MediaItem.SubtitleConfiguration.Builder(subtitle)
-                        .setMimeType(type)
-                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                        .build()));
+    protected void onStop() {
+        if (player != null) {
+            player.removeListener(errors);
+            view.setPlayer(null);
         }
-        player.setMediaItem(item.build(), position);
-        player.prepare();
-        player.setPlayWhenReady(resume);
+        if (isFinishing() && service != null)
+            service.close(requestKey);
+        if (bound)
+            unbindService(connection);
+        bound = false;
+        service = null;
+        player = null;
+        super.onStop();
     }
     protected void onActivityResult(int req, int result, Intent data) {
         super.onActivityResult(req, result, data);
-        if (req == 8 && result == RESULT_OK && data != null) {
-            subtitle = data.getData();
-            if (player != null)
-                load(player.getCurrentPosition());
+        if (req == 8 && result == RESULT_OK && data != null && data.getData() != null) {
+            Uri uri = data.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException ignored) {
+            }
+            if (service != null)
+                service.chooseSubtitle(uri);
+            else
+                pickedSubtitle = uri;
         }
     }
     protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
-        b.putParcelable("sub", subtitle);
-        b.putBoolean("resume", resume);
-    }
-    protected void onStop() {
-        if (player != null) {
-            resume = player.getPlayWhenReady();
-            long position = player.getPlaybackState() == Player.STATE_ENDED ? 0 : player.getCurrentPosition();
-            getPreferences(0).edit().putLong(file.toString(), position).apply();
-            view.setPlayer(null);
-            player.release();
-            player = null;
-        }
-        super.onStop();
+        b.putString("requestKey", requestKey);
+        if (service != null && service.track != null)
+            getIntent().putExtra("id", service.track.id);
+        b.putString("id", getIntent().getStringExtra("id"));
     }
 }

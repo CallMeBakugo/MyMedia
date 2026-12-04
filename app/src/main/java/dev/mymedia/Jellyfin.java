@@ -56,7 +56,7 @@ final class Jellyfin {
             lib.prefs.edit().putString("device", device).commit();
         }
         String auth = "MediaBrowser Client=\"MyMedia\", Device=\"Android\", DeviceId=\"" + device
-            + "\", Version=\"0.1.0\"";
+            + "\", Version=\"0.2.0\"";
         if (!token.isEmpty())
             auth += ", Token=\"" + token + "\"";
         c.setRequestProperty("Authorization", auth);
@@ -94,22 +94,56 @@ final class Jellyfin {
                 byte[] buf = new byte[16384];
                 int n;
                 while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
-                return new JSONObject(out.toString("UTF-8"));
+                return (JSONObject) normalizeFields(new JSONObject(out.toString("UTF-8")));
             }
         } finally {
             c.disconnect();
         }
     }
-    List<Track> catalog() throws Exception {
-        JSONArray views = json("/UserViews?UserId=" + Uri.encode(user), null).getJSONArray("Items");
+    // Older servers return PascalCase DTOs. Newer ones default to camelCase.
+    private static Object normalizeFields(Object value) throws JSONException {
+        if (value instanceof JSONArray) {
+            JSONArray array = (JSONArray) value;
+            for (int i = 0; i < array.length(); i++) array.put(i, normalizeFields(array.get(i)));
+        } else if (value instanceof JSONObject) {
+            JSONObject original = (JSONObject) value, normalized = new JSONObject();
+            for (Iterator<String> keys = original.keys(); keys.hasNext();) {
+                String key = keys.next();
+                String name = key.isEmpty() ? key : Character.toUpperCase(key.charAt(0)) + key.substring(1);
+                normalized.put(name, normalizeFields(original.get(key)));
+            }
+            return normalized;
+        }
+        return value;
+    }
+    static boolean videoLibrary(String type) {
+        return "movies".equalsIgnoreCase(type) || "tvshows".equalsIgnoreCase(type)
+            || "mixed".equalsIgnoreCase(type);
+    }
+    static long timestamp(String raw) {
+        try {
+            return java.time.Instant.parse(raw).toEpochMilli();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+    JSONArray views() throws Exception {
+        return json("/UserViews?UserId=" + Uri.encode(user), null).getJSONArray("Items");
+    }
+    List<Track> catalog(Set<String> selectedVideoLibraries) throws Exception {
+        boolean video = selectedVideoLibraries != null;
+        JSONArray views = views();
         List<Track> tracks = new ArrayList<>();
         for (int v = 0; v < views.length(); v++) {
             JSONObject view = views.getJSONObject(v);
-            if (!"music".equalsIgnoreCase(view.optString("CollectionType")))
+            String category = view.optString("CollectionType");
+            if (video ? !selectedVideoLibraries.contains(view.getString("Id")) || !videoLibrary(category)
+                      : !"music".equalsIgnoreCase(category))
                 continue;
             int start = 0;
             while (true) {
-                String path = "/Items?Recursive=true&IncludeItemTypes=Audio&Limit=200&Fields=MediaSources"
+                String path = "/Items?Recursive=true&IncludeItemTypes=" + (video ? "Movie,Episode" : "Audio")
+                    + "&Limit=200&Fields=MediaSources" + (video ? ",MediaStreams" : "")
                     + "&EnableUserData=true"
                     + "&SortBy=SortName&UserId=" + Uri.encode(user)
                     + "&ParentId=" + Uri.encode(view.getString("Id")) + "&StartIndex=" + start;
@@ -117,7 +151,9 @@ final class Jellyfin {
                 JSONArray items = page.getJSONArray("Items");
                 for (int i = 0; i < items.length(); i++) {
                     JSONObject j = items.getJSONObject(i);
-                    if (!"Audio".equalsIgnoreCase(j.optString("Type")))
+                    if (video ? !("Movie".equalsIgnoreCase(j.optString("Type"))
+                                    || "Episode".equalsIgnoreCase(j.optString("Type")))
+                              : !"Audio".equalsIgnoreCase(j.optString("Type")))
                         continue;
                     Track t = new Track();
                     t.id = "jf:" + scope + ":" + j.getString("Id");
@@ -152,6 +188,46 @@ final class Jellyfin {
                         t.image = t.serverId();
                     JSONObject u = j.optJSONObject("UserData");
                     t.favorite = u != null && u.optBoolean("IsFavorite");
+                    if (video) {
+                        t.video = true;
+                        t.libraryId = view.getString("Id");
+                        if ("Episode".equalsIgnoreCase(j.optString("Type"))) {
+                            t.seriesId = j.optString("SeriesId", t.id);
+                            t.series = j.optString("SeriesName", "Episodes");
+                        }
+                        if (t.image.isEmpty() && j.has("SeriesPrimaryImageTag") && !t.seriesId.isEmpty())
+                            t.image = t.seriesId;
+                        if (u != null) {
+                            t.watched = u.optBoolean("Played");
+                            t.resumeMs = u.optLong("PlaybackPositionTicks") / 10000;
+                            t.lastPlayed = timestamp(u.optString("LastPlayedDate"));
+                        }
+                        JSONObject media = sources == null ? null : sources.optJSONObject(0);
+                        t.sourceId = media == null ? t.serverId() : media.optString("Id", t.serverId());
+                        JSONArray streams = media == null ? null : media.optJSONArray("MediaStreams");
+                        if (streams == null)
+                            streams = j.optJSONArray("MediaStreams");
+                        if (streams != null)
+                            for (int k = 0; k < streams.length(); k++) {
+                                JSONObject stream = streams.getJSONObject(k);
+                                if (!stream.optBoolean("IsExternal")
+                                    || !"Subtitle".equalsIgnoreCase(stream.optString("Type")))
+                                    continue;
+                                String codec = stream.optString("Codec").toLowerCase(Locale.ROOT);
+                                if (!Arrays
+                                        .asList("srt", "subrip", "ass", "ssa", "webvtt", "vtt", "mov_text",
+                                            "ttml")
+                                        .contains(codec))
+                                    continue;
+                                t.captions.put(new JSONObject()
+                                        .put("index", stream.getInt("Index"))
+                                        .put("language", stream.optString("Language", "und"))
+                                        .put("label",
+                                            stream.optString(
+                                                "DisplayTitle", stream.optString("Language", "Subtitles")))
+                                        .put("source", t.sourceId));
+                            }
+                    }
                     tracks.add(t);
                 }
                 start += items.length();

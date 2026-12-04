@@ -20,7 +20,7 @@ final class Library extends SQLiteOpenHelper {
         return instance;
     }
     private Library(Context c) {
-        super(c, "library.db", null, 1);
+        super(c, "library.db", null, 2);
         context = c;
         prefs = c.getSharedPreferences("library", 0);
     }
@@ -30,35 +30,67 @@ final class Library extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE copies(id TEXT PRIMARY KEY, uri TEXT NOT NULL)");
         db.execSQL("CREATE TABLE jobs(id TEXT PRIMARY KEY, tree TEXT NOT NULL, partial TEXT DEFAULT '', "
             + "error TEXT DEFAULT '')");
+        onUpgrade(db, 1, 2);
     }
-    public void onUpgrade(SQLiteDatabase db, int old, int next) {}
+    public void onUpgrade(SQLiteDatabase db, int old, int next) {
+        if (old < 2) {
+            db.execSQL("ALTER TABLE tracks ADD COLUMN video INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE jobs ADD COLUMN captions TEXT NOT NULL DEFAULT '[]'");
+            db.execSQL("ALTER TABLE copies ADD COLUMN captions TEXT NOT NULL DEFAULT '[]'");
+            db.execSQL("CREATE TABLE watch(id TEXT PRIMARY KEY, scope TEXT NOT NULL, position INTEGER, "
+                       + "played INTEGER, stamp INTEGER, dirty INTEGER)");
+        }
+    }
+    Set<String> videoLibraries() {
+        return prefs.getStringSet("videoLibraries:" + scope(), Collections.emptySet());
+    }
+    void applyWatch(Track t) {
+        if (!t.video)
+            return;
+        try (Cursor c = getReadableDatabase().rawQuery(
+                 "SELECT position,played,stamp,dirty FROM watch WHERE id=?", new String[] {t.id})) {
+            if (c.moveToFirst() && (c.getInt(3) != 0 || c.getLong(2) >= t.lastPlayed)) {
+                t.resumeMs = c.getLong(0);
+                t.watched = c.getInt(1) != 0;
+            }
+        }
+    }
     String scope() {
         return prefs.getString("scope", "");
     }
     boolean offline() {
         return prefs.getBoolean("offline", false);
     }
-    synchronized void replace(String scope, List<Track> tracks) throws JSONException {
+    synchronized void replace(String scope, List<Track> tracks, boolean video) throws JSONException {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
             db.delete("tracks",
-                "scope=? AND id NOT IN (SELECT id FROM copies) AND id NOT IN (SELECT id FROM jobs)",
+                "scope=? AND video=" + (video ? 1 : 0)
+                    + " AND id NOT IN (SELECT id FROM copies) AND id NOT IN (SELECT id FROM jobs)",
                 new String[] {scope});
             for (Track t : tracks)
-                db.execSQL("INSERT OR REPLACE INTO tracks VALUES(?,?,?)",
-                    new Object[] {t.id, scope, t.json().toString()});
+                db.execSQL("INSERT OR REPLACE INTO tracks(id,scope,data,video) VALUES(?,?,?,?)",
+                    new Object[] {t.id, scope, t.json().toString(), video ? 1 : 0});
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();
         }
     }
-    List<Track> remoteTracks() {
+    List<Track> remoteTracks(boolean downloadedVideosOnly) {
         List<Track> list = new ArrayList<>();
-        try (Cursor c = getReadableDatabase().rawQuery(
-                 "SELECT data FROM tracks WHERE scope=?", new String[] {scope()})) {
+        try (Cursor c =
+                 getReadableDatabase().rawQuery("SELECT data,w.position,w.played,w.stamp,w.dirty FROM tracks "
+                                                + "t LEFT JOIN watch w ON t.id=w.id WHERE t.scope=?"
+                         + (downloadedVideosOnly ? " AND t.video=1 AND t.id IN (SELECT id FROM copies)" : ""),
+                     new String[] {scope()})) {
             while (c.moveToNext()) try {
-                    list.add(Track.from(new JSONObject(c.getString(0))));
+                    Track t = Track.from(new JSONObject(c.getString(0)));
+                    if (!c.isNull(3) && (c.getInt(4) != 0 || c.getLong(3) >= t.lastPlayed)) {
+                        t.resumeMs = c.getLong(1);
+                        t.watched = c.getInt(2) != 0;
+                    }
+                    list.add(t);
                 } catch (JSONException ignored) {
                 }
         }
@@ -70,7 +102,9 @@ final class Library extends SQLiteOpenHelper {
         }
     }
     Track track(String id) throws JSONException {
-        return Track.from(new JSONObject(value("SELECT data FROM tracks WHERE id=?", id)));
+        Track t = Track.from(new JSONObject(value("SELECT data FROM tracks WHERE id=?", id)));
+        applyWatch(t);
+        return t;
     }
     String saved(String id) {
         return value("SELECT uri FROM copies WHERE id=?", id);
@@ -89,7 +123,7 @@ final class Library extends SQLiteOpenHelper {
         try (Cursor c = getReadableDatabase().rawQuery(
                  "SELECT id,uri FROM copies JOIN tracks USING(id) WHERE scope=?", new String[] {scope()})) {
             while (c.moveToNext())
-                if (readable(c.getString(1)))
+                if (readable(c.getString(1)) && VideoCaptions.complete(this, c.getString(0)))
                     map.put(c.getString(0), c.getString(1));
         }
         return map;
