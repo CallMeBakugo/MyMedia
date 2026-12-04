@@ -20,7 +20,7 @@ final class Library extends SQLiteOpenHelper {
         return instance;
     }
     Library(Context c) {
-        super(c, "library.db", null, 3);
+        super(c, "library.db", null, 4);
         context = c;
         prefs = c.getSharedPreferences("library", 0);
     }
@@ -30,13 +30,15 @@ final class Library extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE copies(id TEXT PRIMARY KEY, uri TEXT NOT NULL)");
         db.execSQL("CREATE TABLE jobs(id TEXT PRIMARY KEY, tree TEXT NOT NULL, partial TEXT DEFAULT '', "
             + "error TEXT DEFAULT '')");
-        onUpgrade(db, 1, 3);
+        onUpgrade(db, 1, 4);
     }
     public void onUpgrade(SQLiteDatabase db, int old, int next) {
         if (old < 3) {
             Podcasts.create(db);
             db.execSQL("CREATE TABLE restore_settings(id INTEGER PRIMARY KEY,settings TEXT,video TEXT)");
         }
+        if (old < 4)
+            db.execSQL("ALTER TABLE feeds ADD COLUMN subscribed INTEGER NOT NULL DEFAULT 1");
         if (old < 2) {
             db.execSQL("ALTER TABLE tracks ADD COLUMN video INTEGER NOT NULL DEFAULT 0");
             db.execSQL("ALTER TABLE jobs ADD COLUMN captions TEXT NOT NULL DEFAULT '[]'");

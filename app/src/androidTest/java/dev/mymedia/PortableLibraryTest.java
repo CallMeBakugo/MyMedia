@@ -89,6 +89,56 @@ public class PortableLibraryTest {
             "1", lib.value("SELECT inbox FROM episodes WHERE id=?", Podcasts.episodeId(feed, "6", "")));
     }
     @Test
+    public void clearingInboxAndUnsubscribingPreserveEpisodeState() throws Exception {
+        String firstUrl = "https://example.invalid/one", secondUrl = "https://example.invalid/two";
+        String first = pod.subscribe(firstUrl, "", "", true);
+        String second = pod.subscribe(secondUrl, "", "", true);
+        Podcasts.Feed data = new Podcasts.Feed();
+        for (String name : new String[]{"start", "finish"}) {
+            Podcasts.Entry entry = new Podcasts.Entry();
+            entry.guid = name;
+            entry.title = name;
+            entry.url = firstUrl + "/" + name;
+            data.entries.add(entry);
+        }
+        pod.merge(first, firstUrl, data);
+        pod.merge(second, secondUrl, data);
+        String id = Podcasts.episodeId(first, "start", "");
+        File copy = pod.file(id);
+        copy.getParentFile().mkdirs();
+        try (FileOutputStream out = new FileOutputStream(copy)) { out.write(1); }
+        pod.db.execSQL("UPDATE episodes SET position=4000,wanted=2 WHERE id=?", new Object[]{id});
+        pod.clearInbox();
+        pod.merge(first, firstUrl, data);
+        assertEquals("0", lib.value("SELECT SUM(inbox) FROM episodes WHERE id<>?", ""));
+        assertEquals("2", lib.value("SELECT wanted FROM episodes WHERE id=?", id));
+        String pending = Podcasts.episodeId(first, "finish", "");
+        assertEquals("1", lib.value("SELECT wanted FROM episodes WHERE id=?", pending));
+        pod.unsubscribe(first);
+        Podcasts.Entry fresh = new Podcasts.Entry();
+        fresh.guid = "third";
+        fresh.url = firstUrl + "/third.mp3";
+        data.entries.add(0, fresh);
+        pod.merge(first, firstUrl, data); // A refresh already in flight when unfollowed.
+        pod.merge(second, secondUrl, data);
+        assertEquals("", lib.value("SELECT id FROM episodes WHERE id=?", Podcasts.episodeId(first, "third", "")));
+        assertEquals("1", lib.value("SELECT inbox FROM episodes WHERE id=?", Podcasts.episodeId(second, "third", "")));
+        assertEquals("0", lib.value("SELECT wanted FROM episodes WHERE id=?", pending));
+        assertEquals("2", lib.value("SELECT wanted FROM episodes WHERE id=?", id));
+        assertTrue(pod.ready(id));
+        assertEquals(4000L, pod.episode(id).resumeMs);
+        File backup = new File(testDir, "archived.mmbackup");
+        char[] pass = "fixture passphrase".toCharArray();
+        PortableBackup.write(lib, Uri.fromFile(backup), pass);
+        pod.db.delete("feeds", "id=?", new String[]{first});
+        PortableBackup.restore(lib, Uri.fromFile(backup), pass);
+        assertEquals("0", lib.value("SELECT subscribed FROM feeds WHERE id=?", first));
+        assertEquals(first, pod.subscribe(firstUrl, "", "", false));
+        pod.merge(first, firstUrl, data);
+        assertEquals("1", lib.value("SELECT inbox FROM episodes WHERE id=?", Podcasts.episodeId(first, "third", "")));
+        assertEquals("0", lib.value("SELECT inbox FROM episodes WHERE id=?", id));
+    }
+    @Test
     public void movingPhonesKeepsServerQueueAndSkipsUnmatchedFileIds() throws Exception {
         Track local = new Track();
         local.id = "content://media/external/audio/media/999";

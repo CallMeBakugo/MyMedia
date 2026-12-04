@@ -16,7 +16,7 @@ import org.json.*;
 final class PortableBackup {
     static final byte[] MAGIC = {'M', 'y', 'M', 'e', 'd', 'i', 'a', 1};
     static final String[] TABLES = {"feeds", "episodes", "listening", "imported_time", "watch", "tracks"};
-    static final String[] COLUMNS = {"id,url,title,automatic,checked,login,password",
+    static final String[] COLUMNS = {"id,url,title,automatic,checked,login,password,subscribed",
         "id,feed,title,url,published,inbox,played,position", "day,kind,item,title,ms", "item,month,title,ms",
         "id,scope,position,played,stamp,dirty", "id,scope,data,video"};
     static Cipher cipher(char[] pass, byte[] salt, byte[] nonce, int mode) throws Exception {
@@ -246,6 +246,10 @@ final class PortableBackup {
                             r.beginArray();
                             Object[] row = new Object[cols.length];
                             for (int i = 0; i < row.length; i++) {
+                                if (name.equals("feeds") && cols[i].equals("subscribed") && !r.hasNext()) {
+                                    row[i] = 1; // The first portable backup format predates unsubscribe.
+                                    continue;
+                                }
                                 if (r.peek() == JsonToken.NULL)
                                     r.nextNull();
                                 else

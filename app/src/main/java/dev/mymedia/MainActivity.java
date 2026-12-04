@@ -72,6 +72,8 @@ public final class MainActivity extends Activity {
         travel = new TravelLibrary(this);
         hub = new MediaHub(this);
         if (state != null) {
+            hub.filter = state.getString("podcastTab", "Inbox");
+            hub.show = state.getString("podcastShow", "");
             videoTab = state.getString("videoTab", "Phone");
             page = state.getString("page", "Music");
             source = state.getString("source", "All");
@@ -94,6 +96,8 @@ public final class MainActivity extends Activity {
     }
     protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
+        b.putString("podcastTab", hub.filter);
+        b.putString("podcastShow", hub.show);
         b.putString("videoTab", videoTab);
         b.putString("page", page);
         b.putString("source", source);
@@ -303,16 +307,64 @@ public final class MainActivity extends Activity {
         root.setBackgroundColor(BG);
         setContentView(root);
         LinearLayout heading = line();
-        pad(heading, 16, 9);
+        pad(heading, 16, 6);
         root.addView(heading);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.mipmap.ic_launcher);
-        heading.addView(logo, dp(34), dp(34));
+        heading.addView(logo, dp(32), dp(32));
         gap(heading, 8);
-        weight(heading, label("MyMedia", 19, INK, true));
-        if (!page.equals("Settings"))
-            heading.addView(action(lib.offline() ? "Offline ●" : "Offline", "Toggle offline mode",
-                this::offline, lib.offline()));
+        TextView pageName = label(page, 23, INK, true);
+        weight(heading, pageName);
+        if (!page.equals("Settings")) {
+            TextView offline = action("Offline", "Toggle offline mode", this::offline, lib.offline());
+            pad(offline, 8, 4);
+            offline.setTextSize(13);
+            offline.setMinHeight(dp(48));
+            offline.setStateDescription(lib.offline() ? "On" : "Off");
+            if (!lib.offline()) {
+                offline.setBackground(selectableBackground());
+                offline.setTextColor(MUTED);
+            }
+            heading.addView(offline);
+            if (page.equals("Podcasts")) {
+                headerAction(heading, R.drawable.nav_add, "Add podcast", hub::subscribe);
+                headerAction(heading, R.drawable.nav_more, "Podcast actions", hub::menu);
+            } else {
+                headerAction(heading, R.drawable.nav_search, "Search library", this::find);
+                if (page.equals("Music"))
+                    headerAction(heading, R.drawable.nav_more, "Library actions", this::actions);
+                else if (videoTab.equals("Phone"))
+                    headerAction(heading, R.drawable.nav_file, "Open video file", this::pickVideo);
+            }
+        }
+        // Give the title the logo's space first on narrow windows or larger system text.
+        int headerWidth = dp(getResources().getConfiguration().screenWidthDp) - heading.getPaddingLeft() - heading.getPaddingRight();
+        int desired = (int) Math.ceil(pageName.getPaint().measureText(page));
+        for (int i = 0; i < heading.getChildCount(); i++) {
+            View child = heading.getChildAt(i);
+            if (child == pageName) continue;
+            int width = child.getLayoutParams().width;
+            if (width < 0) {
+                child.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+                width = child.getMeasuredWidth();
+            }
+            desired += width;
+        }
+        if (desired > headerWidth) {
+            heading.removeViewAt(0);
+            heading.removeViewAt(0);
+            if (desired - dp(40) > headerWidth) {
+                LinearLayout actions = line();
+                actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+                while (heading.getChildCount() > 1) {
+                    View child = heading.getChildAt(1);
+                    heading.removeViewAt(1);
+                    actions.addView(child);
+                }
+                pad(actions, 16, 0);
+                root.addView(actions);
+            }
+        }
         body = col();
         pad(body, 16, 0);
         stretch(root, body);
@@ -328,87 +380,134 @@ public final class MainActivity extends Activity {
         mini();
         bottom = line();
         bottom.setBackgroundColor(PANEL);
-        pad(bottom, 8, 4);
+        pad(bottom, 4, 3);
         root.addView(bottom);
-        for (String p : new String[] {"Music", "Videos", "Podcasts", "Settings"}) {
-            TextView tab = label(p, 14, p.equals(page) ? MINT : MUTED, true);
-            tab.setGravity(Gravity.CENTER);
-            tab.setMinHeight(dp(44));
-            if (p.equals(page))
-                tab.setBackground(shape(CARD, 14));
-            tab.setOnClickListener(v -> {
-                page = p;
-                detail = "";
-                search = "";
-                list = null;
-                screen();
-            });
-            weight(bottom, tab);
-        }
+        destination("Music", R.drawable.nav_music);
+        destination("Videos", R.drawable.nav_videos);
+        destination("Podcasts", R.drawable.nav_podcasts);
+        destination("Settings", R.drawable.nav_settings);
         if (list != null)
             list.setSelectionFromTop(pos, top);
     }
+    android.graphics.drawable.Drawable selectableBackground() {
+        android.util.TypedValue value = new android.util.TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, value, true);
+        return getDrawable(value.resourceId);
+    }
+    void headerAction(LinearLayout row, int icon, String name, Runnable run) {
+        ImageButton button = new ImageButton(this);
+        button.setImageResource(icon);
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setColorFilter(INK);
+        button.setBackground(selectableBackground());
+        button.setContentDescription(name);
+        button.setTooltipText(name);
+        button.setOnClickListener(v -> run.run());
+        row.addView(button, dp(48), dp(48));
+    }
+    void destination(String name, int icon) {
+        boolean selected = name.equals(page);
+        LinearLayout tab = col();
+        tab.setGravity(Gravity.CENTER);
+        pad(tab, 0, 4);
+        tab.setMinimumHeight(dp(58));
+        tab.setBackground(selectableBackground());
+        tab.setSelected(selected);
+        tab.setContentDescription(name);
+        tab.setOnClickListener(v -> {
+            if (name.equals(page)) return;
+            page = name;
+            detail = "";
+            search = "";
+            list = null;
+            screen();
+        });
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(icon);
+        mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        pad(mark, 0, 3);
+        mark.setColorFilter(selected ? MINT : MUTED);
+        if (selected) mark.setBackground(shape(CARD, 16));
+        tab.addView(mark, dp(52), dp(27));
+        TextView text = label(name, 12, selected ? INK : MUTED, selected);
+        text.setGravity(Gravity.CENTER);
+        tab.addView(text);
+        weight(bottom, tab);
+    }
+    void sectionTabs(String[] names, String current, String prefix, java.util.function.Consumer<String> choose) {
+        int available = dp(getResources().getConfiguration().screenWidthDp) - body.getPaddingLeft() - body.getPaddingRight();
+        List<LinearLayout> tabs = new ArrayList<>();
+        int[] widths = new int[names.length];
+        int total = 0;
+        for (int i = 0; i < names.length; i++) {
+            String name = names[i];
+            boolean active = name.equals(current);
+            LinearLayout tab = col();
+            tabs.add(tab);
+            tab.setSelected(active);
+            tab.setContentDescription(prefix + name);
+            tab.setBackground(selectableBackground());
+            tab.setOnClickListener(v -> choose.accept(name));
+            TextView text = label(name, 14, active ? MINT : MUTED, active);
+            text.setGravity(Gravity.CENTER);
+            text.setMinHeight(dp(46));
+            tab.addView(text, -1, -2);
+            View rule = new View(this);
+            rule.setBackgroundColor(active ? MINT : CARD);
+            tab.addView(rule, -1, dp(2));
+            widths[i] = Math.max(dp(48), (int)Math.ceil(text.getPaint().measureText(name)) + dp(8));
+            total += widths[i];
+        }
+        int perRow = total <= available ? names.length : (names.length + 1) / 2;
+        LinearLayout row = null;
+        for (int i = 0; i < names.length; i++) {
+            if (i % perRow == 0) {
+                row = line();
+                body.addView(row);
+            }
+            row.addView(tabs.get(i), new LinearLayout.LayoutParams(widths[i], -2, 1));
+        }
+        gap(body, 8);
+    }
+    void pickVideo() {
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType("video/*"), 12);
+    }
     void libraryPage() {
         boolean vid = page.equals("Videos");
-        LinearLayout title = line();
-        body.addView(title);
-        TextView name =
-            label(detail.isEmpty() ? (vid ? "Videos" : "Music library") : detailTitle, 28, INK, true);
-        name.setMaxLines(2);
-        weight(title, name);
-        if (!detail.isEmpty())
-            title.addView(action("‹", "Back to library", () -> {
+        if (vid) {
+            travel.tabs();
+        } else {
+            sectionTabs(new String[]{"All", "On phone", "Jellyfin"}, source, "Show ", choice -> {
+                source = choice;
                 detail = "";
                 list = null;
                 screen();
-            }, false));
-        else
-            title.addView(
-                action(search.isEmpty() ? "Search" : "Find •", "Search library", this::find, false));
-        gap(body, 8);
-        if (vid) {
-            travel.tabs();
-            if (!videoTab.equals("Phone")) {
-                travel.render();
-                return;
-            }
+            });
         }
-        if (!vid) {
-            LinearLayout chips = line();
-            body.addView(chips);
-            for (String s : new String[] {"All", "On phone", "Jellyfin"}) {
-                TextView chip = action(s, "Show " + s, () -> {
-                    source = s;
-                    detail = "";
-                    list = null;
-                    screen();
-                }, s.equals(source));
-                weight(chips, chip);
-                if (!s.equals("Jellyfin"))
-                    gap(chips, 5);
-            }
+        if (!detail.isEmpty()) {
+            LinearLayout row = line();
+            body.addView(row);
+            headerAction(row, R.drawable.nav_back, "Back to library", () -> {
+                detail = "";
+                list = null;
+                screen();
+            });
+            TextView title = label(detailTitle, 20, INK, true);
+            title.setMaxLines(2);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            weight(row, title);
         }
-        LinearLayout tools = line();
-        pad(tools, 0, 6);
-        body.addView(tools);
-        String caption = vid   ? (detail.isEmpty() ? "Folders" : "Videos")
-            : detail.isEmpty() ? group
-                               : "Tracks";
-        weight(tools, action(caption + (vid || !detail.isEmpty() ? "" : "  ▾"), "Browse " + caption, () -> {
-            if (!vid && detail.isEmpty())
-                groups();
-        }, false));
-        gap(tools, 6);
-        if (vid)
-            tools.addView(action("Open file", "Open video file",
-                ()
-                    -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                                                  .addCategory(Intent.CATEGORY_OPENABLE)
-                                                  .setType("video/*"),
-                        12),
-                false));
-        else
-            tools.addView(action("Actions  ⋯", "Library actions", this::actions, false));
+        if (vid && !videoTab.equals("Phone")) {
+            travel.render();
+            return;
+        }
+        if (!vid && detail.isEmpty()) {
+            LinearLayout row = line();
+            body.addView(row);
+            row.addView(action(group + "  ▾", "Browse " + group, this::groups, false));
+            gap(body, 4);
+        }
         if (!search.isEmpty())
             body.addView(action("“" + search + "”   ×", "Clear search", () -> {
                 search = "";
@@ -856,8 +955,7 @@ public final class MainActivity extends Activity {
         stretch(body, scroll);
         LinearLayout s = col();
         scroll.addView(s);
-        s.addView(label("Settings", 28, INK, true));
-        gap(s, 14);
+
         setting(s, "Library", "Ready for travel", "Check readable offline copies and unfinished downloads",
             hub::travel);
         setting(s, "", "Playback statistics", "Listening time, history and streaks", () -> hub.stats(""));

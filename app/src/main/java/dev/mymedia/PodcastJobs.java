@@ -18,7 +18,9 @@ public final class PodcastJobs extends JobService {
             return;
         }
         ComponentName service = new ComponentName(lib.context, PodcastJobs.class);
-        if (jobs.getPendingJob(REFRESH) == null)
+        if ("0".equals(lib.value("SELECT COUNT(*) FROM feeds WHERE subscribed=1 AND id<>?", "")))
+            jobs.cancel(REFRESH);
+        else if (jobs.getPendingJob(REFRESH) == null)
             jobs.schedule(new JobInfo.Builder(REFRESH, service)
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setPeriodic(4 * 60 * 60 * 1000L)
@@ -44,13 +46,13 @@ public final class PodcastJobs extends JobService {
     }
     static int refreshAll(Podcasts pod) {
         int failures = 0;
-        try (Cursor c = pod.db.rawQuery("SELECT id FROM feeds", null)) {
+        try (Cursor c = pod.db.rawQuery("SELECT id FROM feeds WHERE subscribed=1", null)) {
             while (c.moveToNext() && !pod.lib.offline() && !Thread.currentThread().isInterrupted()) {
                 String id = c.getString(0);
                 try {
                     pod.refresh(id);
                 } catch (Exception e) {
-                    pod.db.execSQL("UPDATE feeds SET error=? WHERE id=?", new Object[] {failure(e), id});
+                    pod.db.execSQL("UPDATE feeds SET error=? WHERE id=? AND subscribed=1", new Object[] {failure(e), id});
                     failures++;
                 }
             }
@@ -97,12 +99,14 @@ public final class PodcastJobs extends JobService {
                     }) <= 0)
                     continue;
                 try {
+                    if (!String.valueOf(type).equals(p.lib.value("SELECT wanted FROM episodes WHERE id=?", id)))
+                        continue;
                     p.download(id);
                     if (type == 1)
                         remaining.put(feed, remaining.get(feed) - 1);
                 } catch (Exception e) {
                     if (!p.lib.offline() && !Thread.currentThread().isInterrupted())
-                        p.db.execSQL("UPDATE episodes SET error=? WHERE id=?", new Object[] {failure(e), id});
+                        p.db.execSQL("UPDATE episodes SET error=? WHERE id=? AND wanted=?", new Object[] {failure(e), id, type});
                 }
             }
         }

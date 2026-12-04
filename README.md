@@ -11,7 +11,7 @@ Runs on GrapheneOS and Android 11 or newer. Download the signed APK from [GitHub
 ## First launch
 
 1. Choose **Music** or another local folder for downloads in Android's folder picker. You can change the destination later under **Settings → Save music to**. Existing downloads stay where you put them.
-2. Allow music access to include audio already on the phone. Video access is requested separately. **Videos → Open file** also works with a single file you choose.
+2. Allow music access to include audio already on the phone. Video access is requested separately. The folder button in **Videos → Phone** also works with a single file you choose.
 3. Under **Settings → Connect server**, enter your Jellyfin HTTPS address, including any base path, and sign in. Your account needs music library access and download permission to save originals.
 
 ## Listening
@@ -28,7 +28,7 @@ Downloads are stored as original audio files. MyMedia keeps the association with
 
 ## Video
 
-Open a folder under **Videos** or use **Open file**. Tap for controls, double-tap either side to seek ten seconds, and use the player's settings for available tracks. **Open subtitles** accepts an external subtitle file. Leaving the player saves the playback position.
+Open a folder under **Videos** or use the folder button. Tap for controls, double-tap either side to seek ten seconds, and use the player's settings for available tracks. **Open subtitles** accepts an external subtitle file. Leaving the player saves the playback position.
 
 ### Audio compatibility
 
@@ -48,17 +48,19 @@ Music and video playback run in Android foreground media services with media con
 
 ## Podcasts and travel
 
-Open **Podcasts → Add** to subscribe to an HTTPS RSS or Atom audio feed. For Patreon creators who offer private RSS, copy the personal link from the creator’s membership page. Feeds using HTTP Basic authentication have optional username and password fields. Subscription refresh runs roughly every four hours when Android permits it. **Podcasts → ⋯ → Refresh now** checks immediately while online. **Shows** displays each feed’s last check or error.
+Open **Podcasts → +** to subscribe to an HTTPS RSS or Atom audio feed. For Patreon creators who offer private RSS, copy the personal link from the creator’s membership page. Feeds using HTTP Basic authentication have optional username and password fields. Subscription refresh runs roughly every four hours when Android permits it. **Podcasts → ⋯ → Refresh now** checks immediately while online. **Shows** displays each feed’s last check or error.
 
 A subscription initially puts its three newest episodes in **Inbox**. Earlier episodes are available under **Shows**. A show can use inbox-only delivery or automatically download new inbox episodes on an unmetered connection, keeping up to three copies for that show. Manual downloads may use the current network. Episodes open their downloaded copy first. Finishing an episode marks it played and removes its file. Removing a download manually preserves progress. Podcast downloads live in MyMedia’s private storage. Music and podcasts have independent queues. Open the relevant queue from the Music actions or Podcasts menu to switch back.
 
 **Settings → Ready for travel** checks accessible local music and video, Jellyfin copies and their selected subtitle files, and downloaded podcast episodes. It lists incomplete jobs and missing copies. The check works in airplane mode.
 
+Use **Podcasts → ⋯ → Clear inbox** to dismiss all current inbox entries. To stop following a show, open **Podcasts → Shows**, select it, and tap **Unsubscribe**. Existing files, queue entries and listening history remain available. Add the feed again to resume updates.
+
 ## Statistics, migration and backup
 
 **Settings → Playback statistics** shows active playback time, with month and year selectors, playback history, and current and longest daily streaks. Seeking, pausing and buffering do not add listening time. Jellyfin movies and TV episodes have separate totals. Unclassified phone videos have a local video total. New playback time is recorded by local calendar day and checkpointed during playback.
 
-Use **Podcasts → ⋯ → Import AntennaPod database** with the SQLite database from AntennaPod’s database export to carry over compatible feed subscriptions, episode positions, played flags and recorded listening durations. Repeat imports preserve totals without double counting. AntennaPod attributes an episode’s recorded duration to its last-played month, so imported monthly figures use that convention. Daily streaks use activity recorded by MyMedia. OPML is also supported for subscription-only imports.
+Use **Podcasts → ⋯ → Import database** with the SQLite database from AntennaPod’s database export to carry over compatible feed subscriptions, episode positions, played flags and recorded listening durations. Repeat imports preserve totals without double counting. AntennaPod attributes an episode’s recorded duration to its last-played month, so imported monthly figures use that convention. Daily streaks use activity recorded by MyMedia. Choose **Import OPML** for a subscription list.
 
 **Settings → Back up MyMedia** exports a passphrase-encrypted file through Android’s document picker. It includes settings, queues, cached Jellyfin metadata, watch and listening history, daily streaks, subscriptions, and private podcast feed access. Keep the file and passphrase for **Restore MyMedia** on another install. Restore merges library history and reinstates saved preferences and queues. On a new phone sign in to Jellyfin, grant media access, choose folders and download desired copies again. Media files and Android folder permissions stay on their original device.
 

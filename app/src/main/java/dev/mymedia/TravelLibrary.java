@@ -24,30 +24,18 @@ final class TravelLibrary {
         lib = a.lib;
     }
     void tabs() {
-        HorizontalScrollView scroll = new HorizontalScrollView(a);
-        scroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout row = a.line();
-        scroll.addView(row);
-        a.body.addView(scroll);
-        for (String tab : new String[] {"Phone", "Movies", "Shows", "Downloads"}) {
-            TextView button = a.action(tab, "Video source " + tab, () -> {
-                a.videoTab = tab;
-                a.detail = "";
-                a.search = "";
-                a.list = null;
-                a.screen();
-            }, tab.equals(a.videoTab));
-            row.addView(button);
-            a.gap(row, 4);
-            if (tab.equals(a.videoTab))
-                scroll.post(() -> scroll.scrollTo(Math.max(0, button.getRight() - scroll.getWidth()), 0));
-        }
+        a.sectionTabs(new String[]{"Phone", "Movies", "Shows", "Downloads"}, a.videoTab, "Video source ", tab -> {
+            a.videoTab = tab;
+            a.detail = "";
+            a.search = "";
+            a.list = null;
+            a.screen();
+        });
     }
     void render() {
         boolean downloads = a.videoTab.equals("Downloads"), shows = a.videoTab.equals("Shows");
         LinearLayout tools = a.line();
         a.pad(tools, 0, 6);
-        a.body.addView(tools);
         if (shows && !a.detail.isEmpty() && !lib.offline())
             tools.addView(
                 a.action("Download next 3", "Download next 3 unwatched episodes", this::nextThree, true));
@@ -58,6 +46,7 @@ final class TravelLibrary {
                 tools.addView(
                     a.action(loading ? "Loading…" : "Refresh", "Refresh videos", this::sync, false));
         }
+        if (tools.getChildCount() > 0) a.body.addView(tools);
         if (!a.search.isEmpty())
             a.body.addView(a.action("“" + a.search + "”  ×", "Clear search", () -> {
                 a.search = "";

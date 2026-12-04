@@ -68,9 +68,25 @@ final class Podcasts {
         String id = hash(url);
         db.execSQL("INSERT OR IGNORE INTO feeds(id,url,title) VALUES(?,?,?)",
             new Object[] {id, url, https(url).getHost()});
-        db.execSQL("UPDATE feeds SET login=?,password=?,automatic=? WHERE id=?",
+        db.execSQL("UPDATE feeds SET subscribed=1,login=?,password=?,automatic=? WHERE id=?",
             new Object[] {login, password, automatic ? 1 : 0, id});
         return id;
+    }
+    void clearInbox() {
+        db.execSQL("UPDATE episodes SET inbox=0 WHERE inbox=1");
+    }
+    void unsubscribe(String feed) {
+        synchronized (Podcasts.class) {
+            db.beginTransaction();
+            try {
+                db.execSQL("UPDATE feeds SET subscribed=0,automatic=0,error='' WHERE id=?", new Object[]{feed});
+                db.execSQL("UPDATE episodes SET inbox=0,error=CASE WHEN wanted=1 THEN '' ELSE error END,"
+                    + "wanted=CASE WHEN wanted=1 THEN 0 ELSE wanted END WHERE feed=?", new Object[]{feed});
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+        }
     }
     HttpURLConnection connect(String feed, String address, String range) throws IOException {
         String[] auth;
@@ -209,7 +225,8 @@ final class Podcasts {
         return out.toByteArray();
     }
     void refresh(String id) throws Exception {
-        String address = lib.value("SELECT url FROM feeds WHERE id=?", id);
+        String address = lib.value("SELECT url FROM feeds WHERE id=? AND subscribed=1", id);
+        if (address.isEmpty()) return;
         HttpURLConnection conn = connect(id, address, null);
         Feed data;
         try (InputStream in = conn.getInputStream()) {
@@ -222,7 +239,7 @@ final class Podcasts {
     void merge(String id, String address, Feed data) throws IOException {
         db.beginTransaction();
         try {
-            if (lib.value("SELECT id FROM feeds WHERE id=?", id).isEmpty())
+            if (lib.value("SELECT id FROM feeds WHERE id=? AND subscribed=1", id).isEmpty())
                 return;
             boolean first = "0".equals(lib.value("SELECT checked FROM feeds WHERE id=?", id));
             boolean auto = "1".equals(lib.value("SELECT automatic FROM feeds WHERE id=?", id));
@@ -299,10 +316,16 @@ final class Podcasts {
             try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(tmp)) {
                 long count = 0;
                 int n;
+                long lastCheck = android.os.SystemClock.elapsedRealtime();
                 byte[] buf = new byte[65536];
                 while ((n = in.read(buf)) != -1) {
                     if (lib.offline() || Thread.currentThread().isInterrupted())
                         throw new InterruptedIOException();
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (now - lastCheck >= 1000) {
+                        if ("0".equals(lib.value("SELECT wanted FROM episodes WHERE id=?", id))) return;
+                        lastCheck = now;
+                    }
                     out.write(buf, 0, n);
                     count += n;
                 }

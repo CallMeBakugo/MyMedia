@@ -15,7 +15,7 @@ final class MediaHub {
     final Library lib;
     final Podcasts pod;
     String filter = "Inbox", show = "";
-    static final int OPML = 51, ANTENNA = 52, BACKUP = 53, RESTORE = 54;
+    static final int OPML = 51, DATABASE = 52, BACKUP = 53, RESTORE = 54;
     MediaHub(MainActivity a) {
         this.a = a;
         lib = a.lib;
@@ -25,33 +25,37 @@ final class MediaHub {
         row.addView(a.action(title, title, run, false));
     }
     void podcasts() {
-        LinearLayout head = a.line();
-        a.body.addView(head);
-        a.weight(head, a.label("Podcasts", 28, a.INK, true));
-        button(head, "Add", this::subscribe);
-        button(head, "⋯", this::menu);
-        LinearLayout nav = a.line();
-        a.body.addView(nav);
-        for (String name : new String[] {"Inbox", "Shows", "Downloads"}) {
-            TextView b = a.action(name, name, () -> {
-                filter = name;
-                show = "";
-                a.screen();
-            }, name.equals(filter));
-            a.weight(nav, b);
-        }
+        if (!show.isEmpty() && !"1".equals(lib.value("SELECT subscribed FROM feeds WHERE id=?", show)))
+            show = "";
+        a.sectionTabs(new String[]{"Inbox", "Shows", "Downloads"}, filter, "", name -> {
+            filter = name;
+            show = "";
+            a.screen();
+        });
         if (!show.isEmpty()) {
+            String feed = show;
             LinearLayout row = a.line();
             a.body.addView(row);
-            a.weight(row, a.label(lib.value("SELECT title FROM feeds WHERE id=?", show), 18, a.INK, true));
-            button(row, "Options", () -> options(show));
+            a.headerAction(row, R.drawable.nav_back, "Back to shows", () -> {
+                show = "";
+                a.screen();
+            });
+            TextView title = a.label(lib.value("SELECT title FROM feeds WHERE id=?", feed), 20, a.INK, true);
+            title.setMaxLines(2);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            a.weight(row, title);
+            LinearLayout controls = a.line();
+            a.body.addView(controls);
+            button(controls, "Show settings", () -> options(feed));
+            a.gap(controls, 8);
+            button(controls, "Unsubscribe", () -> unsubscribe(feed));
         }
         boolean feeds = filter.equals("Shows") && show.isEmpty();
         List<String> ids = new ArrayList<>(), titles = new ArrayList<>(), details = new ArrayList<>();
         Set<String> copies = feeds ? Collections.emptySet() : pod.copies();
         if (feeds) {
             try (Cursor c = pod.db.rawQuery(
-                     "SELECT id,title,automatic,checked,error FROM feeds ORDER BY title COLLATE NOCASE",
+                     "SELECT id,title,automatic,checked,error FROM feeds WHERE subscribed=1 ORDER BY title COLLATE NOCASE",
                      null)) {
                 while (c.moveToNext()) {
                     ids.add(c.getString(0));
@@ -65,7 +69,7 @@ final class MediaHub {
                 }
             }
         } else {
-            String clause = !show.isEmpty() ? "WHERE feed=?" : filter.equals("Inbox") ? "WHERE inbox=1" : "";
+            String clause = !show.isEmpty() ? "WHERE feed=?" : filter.equals("Inbox") ? "WHERE inbox=1 AND f.subscribed=1" : "";
             try (
                 Cursor c = pod.db.rawQuery("SELECT e.id,e.title,f.title,e.played,e.position,e.wanted,e.error "
                                            + "FROM episodes e JOIN feeds f ON f.id=e.feed "
@@ -128,31 +132,46 @@ final class MediaHub {
         }
     }
     void menu() {
-        String[] choices = {"Refresh now", "Podcast queue", "Import AntennaPod subscriptions (OPML)",
-            "Import AntennaPod database", "Ready for travel"};
+        String[] choices = {"Refresh now", "Podcast queue", "Clear inbox", "Import OPML", "Import database",
+            "Ready for travel"};
         new AlertDialog.Builder(a)
-            .setTitle("Podcasts")
-            .setItems(choices,
-                (d, w) -> {
-                    switch (w) {
-                        case 0:
-                            refresh();
-                            break;
-                        case 1:
-                            queue(true);
-                            break;
-                        case 2:
-                            pick(OPML);
-                            break;
-                        case 3:
-                            pick(ANTENNA);
-                            break;
-                        case 4:
-                            travel();
-                            break;
-                    }
-                })
-            .show();
+            .setTitle("Podcast actions")
+            .setItems(choices, (dialog, index) -> {
+                switch (choices[index]) {
+                    case "Refresh now" -> refresh();
+                    case "Podcast queue" -> queue(true);
+                    case "Clear inbox" -> clearInbox();
+                    case "Import OPML" -> pick(OPML);
+                    case "Import database" -> pick(DATABASE);
+                    case "Ready for travel" -> travel();
+                }
+            }).show();
+    }
+    void clearInbox() {
+        new AlertDialog.Builder(a)
+            .setTitle("Clear the entire inbox?")
+            .setMessage("Dismiss all inbox episodes across your shows. You can still find them under Shows.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Clear inbox", (d, w) -> {
+                pod.clearInbox();
+                a.screen();
+                a.toast("Inbox cleared.");
+            }).show();
+    }
+    void unsubscribe(String feed) {
+        String title = lib.value("SELECT title FROM feeds WHERE id=?", feed);
+        new AlertDialog.Builder(a)
+            .setTitle("Unsubscribe from " + title + "?")
+            .setMessage("Stop updates and dismiss this show’s inbox episodes. Your downloads, queue and listening history stay available.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Unsubscribe", (d, w) -> {
+                pod.unsubscribe(feed);
+                show = "";
+                filter = "Shows";
+                PodcastJobs.schedule(lib);
+                a.screen();
+                a.toast("Unsubscribed.");
+            }).show();
     }
     void refresh() {
         if (lib.offline()) {
@@ -479,9 +498,14 @@ final class MediaHub {
         a.startActivityForResult(intent, request);
     }
     void file(int req, Uri uri) {
-        if (req == ANTENNA) {
+        if (req == DATABASE) {
             task(() -> {
-                String r = HistoryImport.antenna(pod, uri);
+                String r;
+                try {
+                    r = HistoryImport.antenna(pod, uri);
+                } catch (android.database.sqlite.SQLiteException incompatible) {
+                    return "Could not import this file. Choose a compatible podcast SQLite database export.";
+                }
                 PodcastJobs.schedule(lib);
                 return r;
             });

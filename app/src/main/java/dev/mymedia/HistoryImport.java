@@ -26,6 +26,8 @@ final class HistoryImport {
                 for (String url : urls)
                     if (pod.lib.value("SELECT id FROM feeds WHERE url=?", url).isEmpty())
                         pod.subscribe(url, "", "", false);
+                    else
+                        pod.db.execSQL("UPDATE feeds SET subscribed=1 WHERE url=?", new Object[]{url});
                 pod.db.setTransactionSuccessful();
             } finally {
                 pod.db.endTransaction();
@@ -106,7 +108,7 @@ final class HistoryImport {
                     }
                     for (String feed : feeds.values())
                         pod.db.execSQL(
-                            "UPDATE feeds SET checked=MAX(checked,1) WHERE id=?", new Object[] {feed});
+                            "UPDATE feeds SET subscribed=1,checked=MAX(checked,1) WHERE id=?", new Object[] {feed});
                     pod.db.setTransactionSuccessful();
                 } finally {
                     pod.db.endTransaction();
