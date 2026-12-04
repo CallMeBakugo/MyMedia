@@ -1,0 +1,1093 @@
+package dev.mymedia;
+
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.*;
+import android.provider.DocumentsContract;
+import android.text.*;
+import android.view.*;
+import android.widget.*;
+import androidx.media3.common.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+public final class MainActivity extends Activity {
+    static final int BG = 0xff101817, PANEL = 0xff1a2725, CARD = 0xff263632, INK = 0xfff0f5ee,
+                     MUTED = 0xffa8bbb3, MINT = 0xffade4c5, AMBER = 0xfff3bd84;
+    Library lib;
+    Covers covers;
+    MusicService music;
+    final ExecutorService io = Executors.newSingleThreadExecutor();
+    final ExecutorService net = Executors.newSingleThreadExecutor();
+    final Handler handler = new Handler(Looper.getMainLooper());
+    List<Track> audio = new ArrayList<>(), videos = new ArrayList<>(), remote = new ArrayList<>();
+    Map<String, String> saved = new HashMap<>(), jobs = new HashMap<>();
+    String page = "Music", source = "All", group = "Albums", detail = "", detailTitle = "", search = "",
+           status = "";
+    boolean syncing, loaded, bound, started;
+    LinearLayout root, body, bottom, mini;
+    TextView playLabel, playingTitle, playingSub;
+    ListView list;
+    List<Row> rows = new ArrayList<>();
+    List<Track> shown = new ArrayList<>();
+    RowAdapter adapter;
+    final BroadcastReceiver changes = new BroadcastReceiver() {
+        public void onReceive(Context c, Intent i) {
+            refresh();
+        }
+    };
+    final Player.Listener listener = new Player.Listener() {
+        public void onEvents(Player p, Player.Events events) {
+            mini();
+        }
+        public void onPlayerError(PlaybackException e) {
+            toast("Playback failed · " + e.getErrorCodeName());
+        }
+    };
+    final ServiceConnection binding = new ServiceConnection() {
+        public void onServiceConnected(ComponentName n, IBinder b) {
+            music = ((MusicService.Local) b).service();
+            music.player.addListener(listener);
+            mini();
+        }
+        public void onServiceDisconnected(ComponentName n) {
+            music = null;
+            mini();
+        }
+    };
+    public void onCreate(Bundle state) {
+        super.onCreate(state);
+        lib = Library.get(this);
+        covers = new Covers(lib);
+        if (state != null) {
+            page = state.getString("page", "Music");
+            source = state.getString("source", "All");
+            group = state.getString("group", "Albums");
+            detail = state.getString("detail", "");
+            detailTitle = state.getString("detailTitle", "");
+            search = state.getString("search", "");
+        }
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+        getWindow().getDecorView().setOnApplyWindowInsetsListener((v, i) -> {
+            android.graphics.Insets bars = i.getInsets(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return WindowInsets.CONSUMED;
+        });
+        screen();
+        if (!lib.prefs.getBoolean("introduced", false) && state == null)
+            intro();
+    }
+    protected void onSaveInstanceState(Bundle b) {
+        super.onSaveInstanceState(b);
+        b.putString("page", page);
+        b.putString("source", source);
+        b.putString("group", group);
+        b.putString("detail", detail);
+        b.putString("detailTitle", detailTitle);
+        b.putString("search", search);
+    }
+    protected void onStart() {
+        super.onStart();
+        started = true;
+        androidx.core.content.ContextCompat.registerReceiver(this, changes,
+            new IntentFilter("dev.mymedia.CHANGED"),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
+        bound =
+            bindService(new Intent(this, MusicService.class).setAction("local"), binding, BIND_AUTO_CREATE);
+        refresh();
+        Downloads.schedule(lib);
+    }
+    protected void onStop() {
+        started = false;
+        unregisterReceiver(changes);
+        if (music != null)
+            music.player.removeListener(listener);
+        if (bound)
+            unbindService(binding);
+        bound = false;
+        music = null;
+        super.onStop();
+    }
+    protected void onDestroy() {
+        io.shutdownNow();
+        net.shutdownNow();
+        covers.close();
+        handler.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
+    int dp(int n) {
+        return Math.round(getResources().getDisplayMetrics().density * n);
+    }
+    LinearLayout col() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+    LinearLayout line() {
+        LinearLayout l = new LinearLayout(this);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        return l;
+    }
+    void pad(View v, int x, int y) {
+        v.setPadding(dp(x), dp(y), dp(x), dp(y));
+    }
+    GradientDrawable shape(int color, int r) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(r));
+        return d;
+    }
+    TextView label(String s, int size, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        t.setTypeface(Typeface.create(bold ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+        return t;
+    }
+    TextView action(String text, String desc, Runnable run, boolean accent) {
+        TextView t = label(text, 14, accent ? BG : INK, true);
+        pad(t, 12, 8);
+        t.setGravity(Gravity.CENTER);
+        t.setMinHeight(dp(44));
+        t.setBackground(shape(accent ? MINT : CARD, 14));
+        t.setContentDescription(desc);
+        t.setOnClickListener(v -> run.run());
+        return t;
+    }
+    void weight(LinearLayout parent, View child) {
+        parent.addView(child, new LinearLayout.LayoutParams(0, -2, 1));
+    }
+    void stretch(LinearLayout parent, View child) {
+        parent.addView(child, new LinearLayout.LayoutParams(-1, 0, 1));
+    }
+    void gap(LinearLayout parent, int n) {
+        View v = new View(this);
+        parent.addView(v, new LinearLayout.LayoutParams(dp(n), dp(n)));
+    }
+    void toast(String s) {
+        if (!isDestroyed())
+            Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+    }
+    void intro() {
+        new AlertDialog.Builder(this)
+            .setTitle("Where should MyMedia save music?")
+            .setMessage("Choose Music or another folder on this phone. Songs you download will be ordinary "
+                + "audio files you can also open in Auxio.")
+            .setPositiveButton("Choose folder", (d, w) -> folder())
+            .setNegativeButton("Later", (d, w) -> lib.prefs.edit().putBoolean("introduced", true).apply())
+            .show();
+    }
+    void folder() {
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                          .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                          .putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                              DocumentsContract.buildDocumentUri(
+                                  "com.android.externalstorage.documents", "primary:Music"));
+        startActivityForResult(pick, 11);
+    }
+    protected void onActivityResult(int req, int result, Intent data) {
+        super.onActivityResult(req, result, data);
+        if (result != RESULT_OK || data == null || data.getData() == null)
+            return;
+        Uri uri = data.getData();
+        if (req == 11) {
+            try {
+                final int grant =
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+                if ((data.getFlags() & grant) != grant)
+                    throw new SecurityException("A writable folder is required.");
+                getContentResolver().takePersistableUriPermission(uri, grant);
+                lib.prefs.edit().putString("tree", uri.toString()).putBoolean("introduced", true).apply();
+                screen();
+                if (!permitted(false))
+                    permissions(false);
+            } catch (Exception e) {
+                toast("Folder access was unavailable. Choose a writable folder.");
+            }
+        } else if (req == 12) {
+            try {
+                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {
+            }
+            openVideo(uri);
+        }
+    }
+    boolean permitted(boolean video) {
+        String p = Build.VERSION.SDK_INT >= 33
+            ? (video ? Manifest.permission.READ_MEDIA_VIDEO : Manifest.permission.READ_MEDIA_AUDIO)
+            : Manifest.permission.READ_EXTERNAL_STORAGE;
+        return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+            || (video && Build.VERSION.SDK_INT >= 34
+                && checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+                    == PackageManager.PERMISSION_GRANTED);
+    }
+    void permissions(boolean video) {
+        if (Build.VERSION.SDK_INT >= 34 && video)
+            requestPermissions(new String[] {Manifest.permission.READ_MEDIA_VIDEO,
+                                   Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED},
+                4);
+        else
+            requestPermissions(
+                new String[] {Build.VERSION.SDK_INT >= 33 ? (video ? Manifest.permission.READ_MEDIA_VIDEO
+                                                                   : Manifest.permission.READ_MEDIA_AUDIO)
+                                                          : Manifest.permission.READ_EXTERNAL_STORAGE},
+                4);
+    }
+    public void onRequestPermissionsResult(int r, String[] ps, int[] gs) {
+        super.onRequestPermissionsResult(r, ps, gs);
+        refresh();
+    }
+    int refreshVersion;
+    void refresh() {
+        if (isDestroyed())
+            return;
+        int version = ++refreshVersion;
+        io.execute(() -> {
+            Map<String, String> copies = lib.available();
+            Map<String, String> states = lib.jobStates();
+            List<Track> r = lib.remoteTracks();
+            List<Track> a = lib.device(false, copies.values()), v = lib.device(true, Collections.emptyList());
+            runOnUiThread(() -> {
+                if (isDestroyed() || version != refreshVersion)
+                    return;
+                saved = copies;
+                jobs = states;
+                remote = r;
+                audio = a;
+                videos = v;
+                loaded = true;
+                screen();
+            });
+        });
+    }
+    void screen() {
+        if (isDestroyed())
+            return;
+        int pos = list != null ? list.getFirstVisiblePosition() : 0;
+        int top = list != null && list.getChildCount() > 0 ? list.getChildAt(0).getTop() : 0;
+        root = col();
+        root.setBackgroundColor(BG);
+        setContentView(root);
+        LinearLayout heading = line();
+        pad(heading, 16, 9);
+        root.addView(heading);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.record);
+        heading.addView(logo, dp(34), dp(34));
+        gap(heading, 8);
+        weight(heading, label("MyMedia", 19, INK, true));
+        if (!page.equals("Settings"))
+            heading.addView(action(lib.offline() ? "Offline ●" : "Offline", "Toggle offline mode",
+                this::offline, lib.offline()));
+        body = col();
+        pad(body, 16, 0);
+        stretch(root, body);
+        list = null;
+        if (page.equals("Settings"))
+            settings();
+        else
+            libraryPage();
+        mini = col();
+        root.addView(mini);
+        mini();
+        bottom = line();
+        bottom.setBackgroundColor(PANEL);
+        pad(bottom, 8, 4);
+        root.addView(bottom);
+        for (String p : new String[] {"Music", "Videos", "Settings"}) {
+            TextView tab = label(p, 14, p.equals(page) ? MINT : MUTED, true);
+            tab.setGravity(Gravity.CENTER);
+            tab.setMinHeight(dp(44));
+            if (p.equals(page))
+                tab.setBackground(shape(CARD, 14));
+            tab.setOnClickListener(v -> {
+                page = p;
+                detail = "";
+                search = "";
+                list = null;
+                screen();
+            });
+            weight(bottom, tab);
+        }
+        if (list != null)
+            list.setSelectionFromTop(pos, top);
+    }
+    void libraryPage() {
+        boolean vid = page.equals("Videos");
+        LinearLayout title = line();
+        body.addView(title);
+        TextView name =
+            label(detail.isEmpty() ? (vid ? "Videos" : "Music library") : detailTitle, 28, INK, true);
+        name.setMaxLines(2);
+        weight(title, name);
+        if (!detail.isEmpty())
+            title.addView(action("‹", "Back to library", () -> {
+                detail = "";
+                list = null;
+                screen();
+            }, false));
+        else
+            title.addView(
+                action(search.isEmpty() ? "Search" : "Find •", "Search library", this::find, false));
+        gap(body, 8);
+        if (!vid) {
+            LinearLayout chips = line();
+            body.addView(chips);
+            for (String s : new String[] {"All", "On phone", "Jellyfin"}) {
+                TextView chip = action(s, "Show " + s, () -> {
+                    source = s;
+                    detail = "";
+                    list = null;
+                    screen();
+                }, s.equals(source));
+                weight(chips, chip);
+                if (!s.equals("Jellyfin"))
+                    gap(chips, 5);
+            }
+        }
+        LinearLayout tools = line();
+        pad(tools, 0, 6);
+        body.addView(tools);
+        String caption = vid   ? (detail.isEmpty() ? "Folders" : "Videos")
+            : detail.isEmpty() ? group
+                               : "Tracks";
+        weight(tools, action(caption + (vid || !detail.isEmpty() ? "" : "  ▾"), "Browse " + caption, () -> {
+            if (!vid && detail.isEmpty())
+                groups();
+        }, false));
+        gap(tools, 6);
+        if (vid)
+            tools.addView(action("Open file", "Open video file",
+                ()
+                    -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                                                  .addCategory(Intent.CATEGORY_OPENABLE)
+                                                  .setType("video/*"),
+                        12),
+                false));
+        else
+            tools.addView(action("Actions  ⋯", "Library actions", this::actions, false));
+        if (!search.isEmpty())
+            body.addView(action("“" + search + "”   ×", "Clear search", () -> {
+                search = "";
+                screen();
+            }, false));
+        buildRows();
+        if (rows.isEmpty()) {
+            LinearLayout empty = col();
+            empty.setGravity(Gravity.CENTER);
+            pad(empty, 12, 8);
+            stretch(body, empty);
+            String msg = !loaded    ? "Reading library…"
+                : vid               ? "No videos here"
+                : !search.isEmpty() ? "No matches"
+                : lib.offline()     ? "No matching songs on this phone"
+                                    : "No music here yet";
+            empty.addView(label(msg, 20, INK, true));
+            if (loaded) {
+                if (!permitted(vid))
+                    empty.addView(action(vid ? "Allow video access" : "Allow music access",
+                        "Allow access to phone media", () -> permissions(vid), true));
+                if (!vid && !lib.offline() && lib.scope().isEmpty())
+                    empty.addView(action("Connect Jellyfin", "Connect Jellyfin", this::login, false));
+                if (!vid && !lib.offline() && !lib.scope().isEmpty())
+                    empty.addView(action(
+                        syncing ? "Refreshing…" : "Refresh Jellyfin", "Refresh library", this::sync, false));
+            }
+        } else {
+            list = new ListView(this);
+            list.setDivider(null);
+            list.setSelector(android.R.color.transparent);
+            adapter = new RowAdapter();
+            list.setAdapter(adapter);
+            stretch(body, list);
+            list.setOnItemClickListener((parent, v, p, id) -> select(rows.get(p)));
+            list.setOnItemLongClickListener((parent, v, p, id) -> {
+                Row row = rows.get(p);
+                if (!vid && !row.group)
+                    trackActions(row.tracks.get(0));
+                else if (!vid)
+                    groupActions(row);
+                return true;
+            });
+        }
+    }
+    static class Row {
+        String title, sub, key;
+        List<Track> tracks;
+        boolean group;
+        Row(String t, String s, String k, List<Track> list, boolean g) {
+            title = t;
+            sub = s;
+            key = k;
+            tracks = list;
+            group = g;
+        }
+    }
+    String groupKey(Track t) {
+        if (t.video)
+            return t.folder;
+        if (group.equals("Artists"))
+            return t.artist;
+        return t.albumKey();
+    }
+    String groupName(Track t) {
+        if (t.video)
+            return t.folder.isEmpty() ? "Videos" : t.folder;
+        if (group.equals("Artists"))
+            return t.artist;
+        return t.album;
+    }
+    void buildRows() {
+        boolean vid = page.equals("Videos");
+        List<Track> available = new ArrayList<>();
+        if (vid)
+            available.addAll(videos);
+        else {
+            if (!source.equals("Jellyfin"))
+                available.addAll(audio);
+            for (Track t : remote)
+                if (!(lib.offline() || source.equals("On phone")) || saved.containsKey(t.id))
+                    available.add(t);
+        }
+        String query = search.toLowerCase(Locale.ROOT);
+        shown = new ArrayList<>();
+        for (Track t : available) {
+            if (!vid && group.equals("Favorites") && !t.favorite)
+                continue;
+            if (!detail.isEmpty() && !detail.equals(groupKey(t)))
+                continue;
+            if (!query.isEmpty()
+                && !(t.title + " " + t.artist + " " + t.album + " " + t.folder)
+                    .toLowerCase(Locale.ROOT)
+                    .contains(query))
+                continue;
+            shown.add(t);
+        }
+        if (!detail.isEmpty() && !vid)
+            shown.sort(Comparator.comparing((Track t) -> t.album, String.CASE_INSENSITIVE_ORDER)
+                    .thenComparingInt(t -> t.disc)
+                    .thenComparingInt(t -> t.number)
+                    .thenComparing(t -> t.title, String.CASE_INSENSITIVE_ORDER));
+        else
+            shown.sort(Comparator.comparing(t -> t.title, String.CASE_INSENSITIVE_ORDER));
+        rows = new ArrayList<>();
+        if (detail.isEmpty() && (vid || group.equals("Albums") || group.equals("Artists"))) {
+            Map<String, List<Track>> grouped = new LinkedHashMap<>();
+            for (Track t : shown) grouped.computeIfAbsent(groupKey(t), k -> new ArrayList<>()).add(t);
+            for (Map.Entry<String, List<Track>> e : grouped.entrySet()) {
+                Track t = e.getValue().get(0);
+                int count = e.getValue().size();
+                String sub = (group.equals("Albums") && !vid ? t.albumArtist + "  ·  " : "") + count
+                    + (vid ? (count == 1 ? " video" : " videos") : (count == 1 ? " song" : " songs"));
+                rows.add(new Row(groupName(t), sub, e.getKey(), e.getValue(), true));
+            }
+            rows.sort(Comparator.comparing(r -> r.title, String.CASE_INSENSITIVE_ORDER));
+        } else
+            for (Track t : shown) {
+                String location = t.remote()
+                    ? (saved.containsKey(t.id) ? "Downloaded"
+                              : jobs.containsKey(t.id)
+                              ? (jobs.get(t.id).isEmpty() ? "Queued" : "Download failed")
+                              : "Jellyfin")
+                    : "Phone";
+                rows.add(new Row(t.title, (vid ? time(t.duration) : t.artist) + "  ·  " + location, t.id,
+                    Collections.singletonList(t), false));
+            }
+    }
+    final class RowAdapter extends BaseAdapter {
+        public int getCount() {
+            return rows.size();
+        }
+        public Row getItem(int i) {
+            return rows.get(i);
+        }
+        public long getItemId(int i) {
+            return i;
+        }
+        public View getView(int i, View recycled, ViewGroup parent) {
+            Row r = getItem(i);
+            LinearLayout row;
+            ImageView art;
+            TextView title, sub, more;
+            if (recycled == null) {
+                row = line();
+                pad(row, 0, 6);
+                art = new ImageView(MainActivity.this);
+                art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                art.setBackground(shape(CARD, 10));
+                art.setClipToOutline(true);
+                row.addView(art, dp(46), dp(46));
+                gap(row, 10);
+                LinearLayout words = col();
+                weight(row, words);
+                title = label("", 16, INK, true);
+                sub = label("", 12, MUTED, false);
+                for (TextView t : new TextView[] {title, sub}) {
+                    t.setSingleLine(true);
+                    t.setEllipsize(TextUtils.TruncateAt.END);
+                    words.addView(t);
+                }
+                more = label("", 19, MINT, true);
+                more.setGravity(Gravity.CENTER);
+                row.addView(more, dp(44), dp(46));
+                row.setTag(new Object[] {art, title, sub, more});
+            } else
+                row = (LinearLayout) recycled;
+            Object[] views = (Object[]) row.getTag();
+            art = (ImageView) views[0];
+            title = (TextView) views[1];
+            sub = (TextView) views[2];
+            more = (TextView) views[3];
+            title.setText(r.title);
+            sub.setText(r.sub);
+            covers.show(art, r.tracks.get(0));
+            more.setText(r.group ? "›" : page.equals("Videos") ? "▷" : "⋯");
+            more.setContentDescription(r.group ? "Open " + r.title : "Options for " + r.title);
+            more.setOnClickListener(v -> {
+                if (r.group || page.equals("Videos"))
+                    select(r);
+                else
+                    trackActions(r.tracks.get(0));
+            });
+            return row;
+        }
+    }
+    void select(Row r) {
+        if (r.group) {
+            detail = r.key;
+            detailTitle = r.title;
+            list = null;
+            screen();
+        } else if (page.equals("Videos"))
+            openVideo(Uri.parse(r.tracks.get(0).uri));
+        else
+            play(shown, shown.indexOf(r.tracks.get(0)));
+    }
+    void openVideo(Uri uri) {
+        if (music != null)
+            music.player.pause();
+        startActivity(new Intent(this, VideoActivity.class).setData(uri));
+    }
+    void play(List<Track> tracks, int index) {
+        if (music == null || tracks.isEmpty()) {
+            toast("No songs ready to play.");
+            return;
+        }
+        startService(new Intent(this, MusicService.class));
+        music.play(new ArrayList<>(tracks), Math.max(0, index));
+        mini();
+    }
+    void groups() {
+        String[] modes = {"Albums", "Artists", "Songs", "Favorites"};
+        new AlertDialog.Builder(this)
+            .setTitle("Browse music")
+            .setItems(modes,
+                (d, w) -> {
+                    group = modes[w];
+                    detail = "";
+                    list = null;
+                    screen();
+                })
+            .show();
+    }
+    void find() {
+        EditText field = input("Artist, album, or title");
+        field.setText(search);
+        new AlertDialog.Builder(this)
+            .setTitle("Search " + page.toLowerCase(Locale.ROOT))
+            .setView(field)
+            .setPositiveButton("Search",
+                (d, w) -> {
+                    search = field.getText().toString().trim();
+                    detail = "";
+                    list = null;
+                    screen();
+                })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+    void groupActions(Row r) {
+        new AlertDialog.Builder(this)
+            .setTitle(r.title)
+            .setItems(new String[] {"Open", "Shuffle play", "Download songs"},
+                (d, w) -> {
+                    if (w == 0)
+                        select(r);
+                    else if (w == 1)
+                        shuffle(r.tracks);
+                    else
+                        download(r.tracks);
+                })
+            .show();
+    }
+    void shuffle(List<Track> tracks) {
+        List<Track> mix = new ArrayList<>(tracks);
+        Collections.shuffle(mix);
+        play(mix, 0);
+    }
+    void actions() {
+        List<String> opts = new ArrayList<>();
+        opts.add("Shuffle play");
+        if (!lib.offline()) {
+            if (!detail.isEmpty() || group.equals("Favorites"))
+                opts.add("Download these songs");
+            opts.add("Download random mix");
+            opts.add("Refresh Jellyfin");
+        }
+        opts.add("Playback queue");
+        new AlertDialog.Builder(this)
+            .setTitle(detail.isEmpty() ? "Library actions" : detailTitle)
+            .setItems(opts.toArray(new String[0]),
+                (d, w) -> {
+                    switch (opts.get(w)) {
+                        case "Shuffle play":
+                            shuffle(shown);
+                            break;
+                        case "Download these songs":
+                            download(shown);
+                            break;
+                        case "Download random mix":
+                            mix();
+                            break;
+                        case "Refresh Jellyfin":
+                            sync();
+                            break;
+                        default:
+                            queueDialog();
+                    }
+                })
+            .show();
+    }
+    void mix() {
+        List<Track> candidates = new ArrayList<>();
+        for (Track t : shown)
+            if (t.remote() && !saved.containsKey(t.id) && !jobs.containsKey(t.id))
+                candidates.add(t);
+        if (candidates.isEmpty()) {
+            toast("No new Jellyfin songs in this view.");
+            return;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("Download a random mix")
+            .setItems(new String[] {"10 songs", "20 songs", "30 songs"},
+                (d, w) -> {
+                    Collections.shuffle(candidates);
+                    download(candidates.subList(0, Math.min(candidates.size(), (w + 1) * 10)));
+                })
+            .show();
+    }
+    void trackActions(Track t) {
+        List<String> opts = new ArrayList<>();
+        opts.add("Play now");
+        opts.add("Play next");
+        opts.add("Add to queue");
+        if (t.remote() && saved.containsKey(t.id))
+            opts.add("Remove download");
+        else if (t.remote() && !lib.offline())
+            opts.add(jobs.containsKey(t.id) ? "Download status" : "Download song");
+        new AlertDialog.Builder(this)
+            .setTitle(t.title)
+            .setItems(opts.toArray(new String[0]),
+                (d, w) -> {
+                    switch (opts.get(w)) {
+                        case "Play now":
+                            play(shown, shown.indexOf(t));
+                            break;
+                        case "Play next":
+                        case "Add to queue":
+                            if (music != null) {
+                                music.enqueue(t, opts.get(w).equals("Play next"));
+                                toast("Added to playback queue");
+                            }
+                            break;
+                        case "Remove download":
+                            remove(t);
+                            break;
+                        case "Download song":
+                            download(Collections.singletonList(t));
+                            break;
+                        default:
+                            String error = jobs.get(t.id);
+                            if (error.isEmpty())
+                                toast("Queued for download.");
+                            else
+                                new AlertDialog.Builder(this)
+                                    .setTitle("Download failed")
+                                    .setMessage(error)
+                                    .setPositiveButton(
+                                        "Retry", (a, b) -> download(Collections.singletonList(t)))
+                                    .setNegativeButton("Close", null)
+                                    .show();
+                    }
+                })
+            .show();
+    }
+    void download(List<Track> tracks) {
+        if (lib.offline()) {
+            toast("Turn off offline mode to download music.");
+            return;
+        }
+        String tree = lib.prefs.getString("tree", "");
+        if (tree.isEmpty()) {
+            folder();
+            return;
+        }
+        List<Track> selection = new ArrayList<>();
+        long bytes = 0;
+        boolean known = true;
+        for (Track t : tracks)
+            if (t.remote() && !saved.containsKey(t.id)) {
+                selection.add(t);
+                bytes += t.bytes;
+                known &= t.bytes > 0;
+            }
+        if (selection.isEmpty()) {
+            toast("No new Jellyfin songs to download.");
+            return;
+        }
+        String count = selection.size() + " " + (selection.size() == 1 ? "song" : "songs");
+        new AlertDialog.Builder(this)
+            .setTitle("Download " + count + "?")
+            .setMessage((known ? android.text.format.Formatter.formatFileSize(this, bytes) + " · " : "")
+                + "Original files in " + folderLabel())
+            .setPositiveButton("Download", (d, w) -> io.execute(() -> Downloads.queue(lib, selection, tree)))
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+    void remove(Track t) {
+        new AlertDialog.Builder(this)
+            .setTitle("Remove downloaded file?")
+            .setMessage(t.title + " will be removed from the phone. Your Jellyfin copy stays available.")
+            .setPositiveButton("Remove", (d, w) -> io.execute(() -> {
+                try {
+                    if (!DocumentsContract.deleteDocument(getContentResolver(), Uri.parse(lib.saved(t.id))))
+                        throw new java.io.IOException("File could not be removed.");
+                    lib.getWritableDatabase().delete("copies", "id=?", new String[] {t.id});
+                    lib.changed();
+                } catch (Exception e) {
+                    runOnUiThread(() -> toast(Downloads.message(e)));
+                }
+            }))
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+    String folderLabel() {
+        String tree = lib.prefs.getString("tree", "");
+        if (tree.isEmpty())
+            return "Choose folder";
+        String id = DocumentsContract.getTreeDocumentId(Uri.parse(tree));
+        return id.startsWith("primary:") ? id.substring(8) : id;
+    }
+    void offline() {
+        boolean on = !lib.offline();
+        lib.prefs.edit().putBoolean("offline", on).commit();
+        if (on) {
+            Downloads.suspend(lib);
+            if (music != null)
+                music.enforceOffline(saved.keySet());
+        } else
+            Downloads.schedule(lib);
+        detail = "";
+        screen();
+    }
+    void settings() {
+        ScrollView scroll = new ScrollView(this);
+        stretch(body, scroll);
+        LinearLayout s = col();
+        scroll.addView(s);
+        s.addView(label("Settings", 28, INK, true));
+        gap(s, 14);
+        setting(s, "Playback", "Offline mode",
+            lib.offline() ? "On · only music on this phone" : "Off · downloads play first", this::offline);
+        setting(s, "Downloads", "Save music to", folderLabel(), this::folder);
+        int failed = 0;
+        for (String error : jobs.values())
+            if (!error.isEmpty())
+                failed++;
+        s.addView(label(
+            saved.size() + " downloaded  ·  " + (jobs.size() - failed) + " queued  ·  " + failed + " failed",
+            13, MUTED, false));
+        gap(s, 10);
+        setting(s, "Jellyfin", lib.scope().isEmpty() ? "Connect server" : "Server account",
+            lib.prefs.getString("server", "Sign in to your music library"), this::login);
+        if (!lib.scope().isEmpty()) {
+            s.addView(action(syncing ? "Refreshing…" : "Refresh music library", "Refresh music library",
+                this::sync, false));
+            if (!status.isEmpty())
+                s.addView(label(status, 13, MUTED, false));
+            gap(s, 6);
+            s.addView(action("Disconnect", "Disconnect Jellyfin",
+                ()
+                    -> new AlertDialog.Builder(this)
+                        .setTitle("Disconnect Jellyfin?")
+                        .setMessage("Downloaded files stay in your chosen folder. Sign in to this account "
+                            + "again to restore its library links.")
+                        .setPositiveButton("Disconnect",
+                            (d, w) -> {
+                                Downloads.suspend(lib);
+                                if (music != null)
+                                    music.clear();
+                                lib.prefs.edit()
+                                    .remove("scope")
+                                    .remove("token")
+                                    .remove("server")
+                                    .remove("user")
+                                    .apply();
+                                remote.clear();
+                                saved.clear();
+                                refresh();
+                            })
+                        .setNegativeButton("Cancel", null)
+                        .show(),
+                false));
+        }
+        setting(s, "Phone library", "Music access",
+            permitted(false) ? "Granted" : "Allow audio library access", () -> permissions(false));
+        setting(s, "", "Video access", permitted(true) ? "Granted" : "Allow video library access",
+            () -> permissions(true));
+    }
+    void setting(LinearLayout s, String section, String name, String value, Runnable click) {
+        if (!section.isEmpty()) {
+            gap(s, 6);
+            s.addView(label(section, 13, MINT, true));
+        }
+        LinearLayout row = col();
+        pad(row, 12, 9);
+        row.setBackground(shape(PANEL, 12));
+        row.addView(label(name, 16, INK, true));
+        row.addView(label(value, 13, MUTED, false));
+        row.setOnClickListener(v -> click.run());
+        s.addView(row);
+        gap(s, 5);
+    }
+    EditText input(String hint) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setSingleLine(true);
+        return e;
+    }
+    void login() {
+        if (lib.offline()) {
+            toast("Turn off offline mode to connect.");
+            return;
+        }
+        LinearLayout form = col();
+        pad(form, 20, 4);
+        EditText url = input("https://jellyfin.example.org"), user = input("Username"),
+                 pw = input("Password");
+        url.setInputType(17);
+        url.setText(lib.prefs.getString("server", ""));
+        pw.setInputType(129);
+        form.addView(url);
+        form.addView(user);
+        form.addView(pw);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                                 .setTitle("Connect to Jellyfin")
+                                 .setView(form)
+                                 .setPositiveButton("Connect", null)
+                                 .setNegativeButton("Cancel", null)
+                                 .create();
+        dialog.show();
+        dialog.getButton(-1).setOnClickListener(v -> {
+            String address = url.getText().toString(), name = user.getText().toString(),
+                   password = pw.getText().toString();
+            dialog.getButton(-1).setEnabled(false);
+            dialog.getButton(-1).setText("Connecting…");
+            net.execute(() -> {
+                try {
+                    Jellyfin api = Jellyfin.login(lib, address, name, password);
+                    runOnUiThread(() -> {
+                        if (isDestroyed() || !dialog.isShowing())
+                            return;
+                        if (!api.scope.equals(lib.scope()) && music != null)
+                            music.clear();
+                        api.remember();
+                        dialog.dismiss();
+                        refresh();
+                        sync();
+                    });
+                } catch (Exception e) {
+                    runOnUiThread(() -> {
+                        if (dialog.isShowing()) {
+                            dialog.getButton(-1).setEnabled(true);
+                            dialog.getButton(-1).setText("Connect");
+                            url.setError(Downloads.message(e));
+                        }
+                    });
+                }
+            });
+        });
+    }
+    void sync() {
+        if (syncing)
+            return;
+        if (lib.offline()) {
+            toast("Offline mode is on.");
+            return;
+        }
+        if (lib.scope().isEmpty()) {
+            login();
+            return;
+        }
+        syncing = true;
+        status = "";
+        screen();
+        Jellyfin api = new Jellyfin(lib);
+        net.execute(() -> {
+            String msg;
+            try {
+                List<Track> tracks = api.catalog();
+                if (!lib.offline() && api.scope.equals(lib.scope()))
+                    lib.replace(api.scope, tracks);
+                msg = tracks.size() + " Jellyfin songs";
+            } catch (Exception e) {
+                msg = Downloads.message(e);
+            }
+            String result = msg;
+            runOnUiThread(() -> {
+                if (isDestroyed())
+                    return;
+                syncing = false;
+                status = result;
+                toast(result);
+                refresh();
+            });
+        });
+    }
+    static String time(long ms) {
+        return String.format(Locale.ROOT, "%d:%02d", Math.max(0, ms) / 60000, Math.max(0, ms) / 1000 % 60);
+    }
+    void mini() {
+        if (mini == null)
+            return;
+        mini.removeAllViews();
+        if (music == null || music.current() == null)
+            return;
+        Track t = music.current();
+        LinearLayout row = line();
+        pad(row, 12, 5);
+        row.setBackgroundColor(CARD);
+        LinearLayout words = col();
+        TextView name = label(t.title, 15, INK, true);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        words.addView(name);
+        TextView artist = label(t.artist, 12, MUTED, false);
+        artist.setSingleLine(true);
+        words.addView(artist);
+        weight(row, words);
+        row.setOnClickListener(v -> playerDialog());
+        row.addView(action(
+            music.player.getPlayWhenReady() ? "Ⅱ" : "▶", "Play or pause", () -> music.toggle(), false));
+        row.addView(action("›|", "Next song", () -> music.player.seekToNextMediaItem(), false));
+        mini.addView(row);
+    }
+    void queueDialog() {
+        if (music == null || music.queue.isEmpty()) {
+            toast("Your queue is empty.");
+            return;
+        }
+        String[] items = new String[music.queue.size()];
+        for (int i = 0; i < items.length; i++)
+            items[i] = music.queue.get(i).title + "  ·  " + music.queue.get(i).artist;
+        new AlertDialog.Builder(this)
+            .setTitle("Playback queue")
+            .setSingleChoiceItems(items, music.player.getCurrentMediaItemIndex(),
+                (d, w) -> {
+                    music.player.seekTo(w, 0);
+                    music.player.prepare();
+                    music.player.play();
+                    d.dismiss();
+                })
+            .setNegativeButton("Close", null)
+            .show();
+    }
+    void playerDialog() {
+        if (music == null || music.current() == null)
+            return;
+        LinearLayout panel = col();
+        pad(panel, 20, 12);
+        TextView title = label("", 23, INK, true), artist = label("", 15, MUTED, false),
+                 clock = label("", 13, MINT, false);
+        panel.setBackgroundColor(PANEL);
+        ImageView cover = new ImageView(this);
+        cover.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        panel.addView(cover, -1, Math.min(dp(180), getResources().getDisplayMetrics().heightPixels / 4));
+        gap(panel, 12);
+        panel.addView(title);
+        panel.addView(artist);
+        gap(panel, 12);
+        SeekBar seek = new SeekBar(this);
+        seek.setMax(1000);
+        panel.addView(seek);
+        panel.addView(clock);
+        LinearLayout buttons = line();
+        panel.addView(buttons);
+        weight(buttons, action("|‹", "Previous song", () -> music.player.seekToPrevious(), false));
+        gap(buttons, 5);
+        TextView toggle = action("Play", "Play or pause", () -> music.toggle(), true);
+        weight(buttons, toggle);
+        gap(buttons, 5);
+        weight(buttons, action("›|", "Next song", () -> music.player.seekToNextMediaItem(), false));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                                 .setView(panel)
+                                 .setPositiveButton("Queue", (d, w) -> queueDialog())
+                                 .setNegativeButton("Close", null)
+                                 .show();
+        boolean[] dragging = {false};
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean user) {}
+            public void onStartTrackingTouch(SeekBar s) {
+                dragging[0] = true;
+            }
+            public void onStopTrackingTouch(SeekBar s) {
+                dragging[0] = false;
+                if (music != null && music.player.getDuration() > 0)
+                    music.player.seekTo(music.player.getDuration() * s.getProgress() / 1000);
+            }
+        });
+        Runnable tick = new Runnable() {
+            String displayedId = "";
+            public void run() {
+                if (!dialog.isShowing() || music == null || music.current() == null)
+                    return;
+                Track t = music.current();
+                if (!displayedId.equals(t.id)) {
+                    displayedId = t.id;
+                    covers.show(cover, t);
+                }
+                title.setText(t.title);
+                artist.setText(t.artist + "  ·  " + t.album);
+                long pos = music.player.getCurrentPosition(), duration = music.player.getDuration();
+                clock.setText(time(pos) + "  /  " + time(duration));
+                if (!dragging[0])
+                    seek.setProgress(duration > 0 ? (int) (1000 * pos / duration) : 0);
+                toggle.setText(music.player.getPlayWhenReady() ? "Pause" : "Play");
+                handler.postDelayed(this, 400);
+            }
+        };
+        tick.run();
+        dialog.setOnDismissListener(d -> handler.removeCallbacks(tick));
+    }
+    @Override
+    public void onBackPressed() {
+        if (!detail.isEmpty() || !search.isEmpty()) {
+            detail = "";
+            search = "";
+            list = null;
+            screen();
+        } else if (!page.equals("Music")) {
+            page = "Music";
+            screen();
+        } else
+            super.onBackPressed();
+    }
+}

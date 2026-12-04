@@ -1,0 +1,164 @@
+package dev.mymedia;
+
+import android.net.Uri;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import org.json.*;
+
+final class Jellyfin {
+    final Library lib;
+    final String base, token, user, scope;
+    Jellyfin(Library lib) {
+        this(lib, lib.prefs.getString("server", ""), lib.prefs.getString("token", ""),
+            lib.prefs.getString("user", ""));
+    }
+    private Jellyfin(Library lib, String base, String token, String user) {
+        this.lib = lib;
+        this.base = base;
+        this.token = token;
+        this.user = user;
+        scope = UUID.nameUUIDFromBytes((base + "\n" + user).getBytes(StandardCharsets.UTF_8)).toString();
+    }
+    static Jellyfin login(Library lib, String address, String name, String password) throws Exception {
+        URI uri = new URI(address.trim()).normalize();
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null
+            || uri.getQuery() != null || uri.getFragment() != null)
+            throw new IOException("Enter an HTTPS server address, including any Jellyfin base path.");
+        String base = uri.toASCIIString().replaceAll("/+$", "");
+        Jellyfin anonymous = new Jellyfin(lib, base, "", "");
+        JSONObject res = anonymous.json(
+            "/Users/AuthenticateByName", new JSONObject().put("Username", name).put("Pw", password));
+        return new Jellyfin(
+            lib, base, res.getString("AccessToken"), res.getJSONObject("User").getString("Id"));
+    }
+    void remember() {
+        lib.prefs.edit()
+            .putString("server", base)
+            .putString("token", token)
+            .putString("user", user)
+            .putString("scope", scope)
+            .commit();
+    }
+    HttpURLConnection connection(String path) throws IOException {
+        if (lib.offline())
+            throw new IOException("Offline mode is on.");
+        if (!token.isEmpty() && !scope.equals(lib.scope()))
+            throw new IOException("Account changed.");
+        HttpURLConnection c = (HttpURLConnection) new URL(base + path).openConnection();
+        c.setConnectTimeout(9000);
+        c.setReadTimeout(18000);
+        c.setInstanceFollowRedirects(false);
+        String device = lib.prefs.getString("device", null);
+        if (device == null) {
+            device = UUID.randomUUID().toString();
+            lib.prefs.edit().putString("device", device).commit();
+        }
+        String auth = "MediaBrowser Client=\"MyMedia\", Device=\"Android\", DeviceId=\"" + device
+            + "\", Version=\"0.1.0\"";
+        if (!token.isEmpty())
+            auth += ", Token=\"" + token + "\"";
+        c.setRequestProperty("Authorization", auth);
+        c.setRequestProperty("Accept-Encoding", "identity");
+        return c;
+    }
+    static void check(HttpURLConnection c) throws IOException {
+        int code = c.getResponseCode();
+        if (code < 200 || code >= 300)
+            throw new HttpError(code);
+    }
+    static final class HttpError extends IOException {
+        final int code;
+        HttpError(int code) {
+            super(code == 401     ? "Sign in again (401)."
+                    : code == 403 ? "Access denied by Jellyfin (403)."
+                                  : "Jellyfin returned HTTP " + code + ".");
+            this.code = code;
+        }
+    }
+    JSONObject json(String path, JSONObject body) throws Exception {
+        HttpURLConnection c = connection(path);
+        try {
+            if (body != null) {
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json");
+                try (OutputStream out = c.getOutputStream()) {
+                    out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            check(c);
+            try (InputStream in = c.getInputStream();
+                ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                return new JSONObject(out.toString("UTF-8"));
+            }
+        } finally {
+            c.disconnect();
+        }
+    }
+    List<Track> catalog() throws Exception {
+        JSONArray views = json("/UserViews?UserId=" + Uri.encode(user), null).getJSONArray("Items");
+        List<Track> tracks = new ArrayList<>();
+        for (int v = 0; v < views.length(); v++) {
+            JSONObject view = views.getJSONObject(v);
+            if (!"music".equalsIgnoreCase(view.optString("CollectionType")))
+                continue;
+            int start = 0;
+            while (true) {
+                String path = "/Items?Recursive=true&IncludeItemTypes=Audio&Limit=200&Fields=MediaSources"
+                    + "&EnableUserData=true"
+                    + "&SortBy=SortName&UserId=" + Uri.encode(user)
+                    + "&ParentId=" + Uri.encode(view.getString("Id")) + "&StartIndex=" + start;
+                JSONObject page = json(path, null);
+                JSONArray items = page.getJSONArray("Items");
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject j = items.getJSONObject(i);
+                    if (!"Audio".equalsIgnoreCase(j.optString("Type")))
+                        continue;
+                    Track t = new Track();
+                    t.id = "jf:" + scope + ":" + j.getString("Id");
+                    t.title = j.optString("Name", "Untitled");
+                    JSONArray artists = j.optJSONArray("Artists");
+                    List<String> names = new ArrayList<>();
+                    if (artists != null)
+                        for (int k = 0; k < artists.length(); k++) names.add(artists.getString(k));
+                    t.artist = names.isEmpty() ? "Unknown artist" : String.join(", ", names);
+                    t.album = j.optString("Album", "Unknown album");
+                    t.albumArtist = j.optString("AlbumArtist", t.artist);
+                    t.albumId = j.optString("AlbumId");
+                    t.number = j.optInt("IndexNumber");
+                    t.disc = j.optInt("ParentIndexNumber");
+                    t.duration = j.optLong("RunTimeTicks") / 10000;
+                    t.ext = j.optString("Container");
+                    t.bytes = j.optLong("Size");
+                    JSONArray sources = j.optJSONArray("MediaSources");
+                    if (sources != null && sources.length() > 0) {
+                        JSONObject source = sources.getJSONObject(0);
+                        t.ext = source.optString("Container", t.ext);
+                        t.bytes = source.optLong("Size", t.bytes);
+                        String filename = source.optString("Path");
+                        int dot = filename.lastIndexOf('.');
+                        if (dot >= 0 && filename.substring(dot + 1).matches("[a-zA-Z0-9]{1,8}"))
+                            t.ext = filename.substring(dot + 1);
+                    }
+                    if (j.has("AlbumPrimaryImageTag"))
+                        t.image = t.albumId;
+                    else if (j.optJSONObject("ImageTags") != null
+                        && j.optJSONObject("ImageTags").has("Primary"))
+                        t.image = t.serverId();
+                    JSONObject u = j.optJSONObject("UserData");
+                    t.favorite = u != null && u.optBoolean("IsFavorite");
+                    tracks.add(t);
+                }
+                start += items.length();
+                if (items.length() == 0 || start >= page.optInt("TotalRecordCount", Integer.MAX_VALUE))
+                    break;
+            }
+        }
+        return tracks;
+    }
+}

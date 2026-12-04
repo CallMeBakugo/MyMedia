@@ -1,0 +1,172 @@
+package dev.mymedia;
+
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.*;
+import androidx.media3.common.*;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.session.*;
+import java.util.*;
+import org.json.*;
+
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
+public final class MusicService extends MediaSessionService {
+    final class Local extends Binder {
+        MusicService service() {
+            return MusicService.this;
+        }
+    }
+    ExoPlayer player;
+    final List<Track> queue = new ArrayList<>();
+    private MediaSession session;
+    Library lib;
+    private final Handler timer = new Handler(Looper.getMainLooper());
+    private final Runnable bookmark = new Runnable() {
+        public void run() {
+            savePosition();
+            timer.postDelayed(this, 5000);
+        }
+    };
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        lib = Library.get(this);
+        player = new ExoPlayer.Builder(this)
+                     .setMediaSourceFactory(new DefaultMediaSourceFactory(() -> new TrackSource(lib)))
+                     .build();
+        player.setAudioAttributes(AudioAttributes.DEFAULT, true);
+        player.setHandleAudioBecomingNoisy(true);
+        session =
+            new MediaSession.Builder(this, player)
+                .setSessionActivity(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .build();
+        try {
+            JSONArray saved = new JSONArray(lib.prefs.getString("queue", "[]"));
+            List<Track> list = new ArrayList<>();
+            for (int i = 0; i < saved.length(); i++) list.add(Track.from(saved.getJSONObject(i)));
+            int index = lib.prefs.getInt("current", 0);
+            long pos = lib.prefs.getLong("position", 0);
+            if (!list.isEmpty())
+                setQueue(list, index, pos, false);
+        } catch (Exception ignored) {
+        }
+        player.addListener(new Player.Listener() {
+            public void onIsPlayingChanged(boolean playing) {
+                savePosition();
+            }
+            public void onMediaItemTransition(MediaItem item, int reason) {
+                savePosition();
+            }
+        });
+        timer.postDelayed(bookmark, 5000);
+    }
+    void play(List<Track> list, int index) {
+        setQueue(list, index, 0, true);
+    }
+    private void setQueue(List<Track> list, int index, long pos, boolean play) {
+        if (list.isEmpty())
+            return;
+        queue.clear();
+        queue.addAll(list);
+        List<MediaItem> items = new ArrayList<>();
+        for (Track track : list) items.add(mediaItem(track));
+        persistQueue();
+        player.setPlayWhenReady(false);
+        player.setMediaItems(items, Math.max(0, Math.min(items.size() - 1, index)), Math.max(0, pos));
+        if (play) {
+            player.prepare();
+            player.play();
+        }
+        savePosition();
+    }
+    private MediaItem mediaItem(Track t) {
+        Uri uri = t.remote() ? new Uri.Builder().scheme("mymedia").authority("track").appendPath(t.id).build()
+                             : Uri.parse(t.uri);
+        MediaMetadata md =
+            new MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album).build();
+        return new MediaItem.Builder().setMediaId(t.id).setUri(uri).setMediaMetadata(md).build();
+    }
+    private void persistQueue() {
+        JSONArray saved = new JSONArray();
+        for (Track track : queue) {
+            try {
+                saved.put(track.json());
+            } catch (JSONException invalid) {
+                throw new IllegalStateException(invalid);
+            }
+        }
+        lib.prefs.edit().putString("queue", saved.toString()).apply();
+    }
+    void enqueue(Track t, boolean next) {
+        int at = next && !queue.isEmpty() ? player.getCurrentMediaItemIndex() + 1 : queue.size();
+        queue.add(at, t);
+        player.addMediaItem(at, mediaItem(t));
+        persistQueue();
+        savePosition();
+    }
+    void toggle() {
+        if (player.isPlaying()
+            || player.getPlayWhenReady() && player.getPlaybackState() == Player.STATE_BUFFERING)
+            player.pause();
+        else if (!queue.isEmpty()) {
+            if (player.getPlaybackState() == Player.STATE_ENDED)
+                player.seekTo(0, 0);
+            player.prepare();
+            player.play();
+        }
+    }
+    Track current() {
+        int i = player.getCurrentMediaItemIndex();
+        return i >= 0 && i < queue.size() ? queue.get(i) : null;
+    }
+    void enforceOffline(Set<String> saved) {
+        Track current = current();
+        if (current == null)
+            return;
+        List<Track> keep = new ArrayList<>();
+        for (Track t : queue)
+            if (!t.remote() || saved.contains(t.id))
+                keep.add(t);
+        int index = keep.indexOf(current);
+        boolean play = index >= 0 && player.getPlayWhenReady();
+        long pos = index >= 0 ? player.getCurrentPosition() : 0;
+        if (keep.isEmpty())
+            clear();
+        else
+            setQueue(keep, Math.max(0, index), pos, play);
+    }
+    void clear() {
+        player.stop();
+        player.clearMediaItems();
+        queue.clear();
+        lib.prefs.edit().remove("queue").apply();
+    }
+    private void savePosition() {
+        if (current() != null)
+            lib.prefs.edit()
+                .putInt("current", player.getCurrentMediaItemIndex())
+                .putLong("position", player.getCurrentPosition())
+                .apply();
+    }
+    @Override
+    public IBinder onBind(Intent intent) {
+        if ("local".equals(intent.getAction()))
+            return new Local();
+        return super.onBind(intent);
+    }
+    @Override
+    public MediaSession onGetSession(MediaSession.ControllerInfo info) {
+        return session;
+    }
+    @Override
+    public void onDestroy() {
+        timer.removeCallbacks(bookmark);
+        savePosition();
+        player.release();
+        session.release();
+        super.onDestroy();
+    }
+}
