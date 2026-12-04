@@ -49,6 +49,7 @@ public final class MainActivity extends Activity {
             mini();
         }
         public void onPlayerError(PlaybackException e) {
+            if (music != null && music.recovery.handles(e)) return;
             toast("Playback failed · " + e.getErrorCodeName());
         }
     };
@@ -849,6 +850,16 @@ public final class MainActivity extends Activity {
         gap(s, 14);
         setting(s, "Playback", "Offline mode",
             lib.offline() ? "On · only media on this phone" : "Off · downloads play first", this::offline);
+        String[] modes = {"Off", "Track", "Album"};
+        int gain = PlaybackRenderers.gainMode(lib.prefs).ordinal();
+        setting(s, "", "ReplayGain", modes[gain] + " · tagged music", () ->
+            new AlertDialog.Builder(this).setTitle("ReplayGain")
+                .setSingleChoiceItems(new String[]{"Off", "Track · balance a mix", "Album · keep album dynamics"},
+                    gain, (dialog, choice) -> {
+                        lib.prefs.edit().putString("replayGain", ReplayGain.Mode.values()[choice].name()).apply();
+                        dialog.dismiss();
+                        screen();
+                    }).setNegativeButton("Cancel", null).show());
         setting(s, "Downloads", "Save music to", folderLabel(), this::folder);
         setting(s, "", "Save videos to", folderLabel("videoTree"), travel::folder);
         int failed = 0;

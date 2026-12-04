@@ -2,6 +2,8 @@ package dev.mymedia;
 
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences;
 import android.net.Uri;
 import android.os.*;
 import androidx.media3.common.*;
@@ -19,6 +21,7 @@ public final class MusicService extends MediaSessionService {
         }
     }
     ExoPlayer player;
+    AudioRecovery recovery;
     final List<Track> queue = new ArrayList<>();
     private MediaSession session;
     Library lib;
@@ -26,21 +29,27 @@ public final class MusicService extends MediaSessionService {
     private final Runnable bookmark = new Runnable() {
         public void run() {
             savePosition();
-            timer.postDelayed(this, 5000);
+            timer.postDelayed(this, 30000);
         }
     };
     @Override
     public void onCreate() {
         super.onCreate();
         lib = Library.get(this);
-        player = new ExoPlayer.Builder(this)
+        PlaybackRenderers renderers = new PlaybackRenderers(this, lib.prefs);
+        recovery = renderers.recovery;
+        player = new ExoPlayer.Builder(this, renderers)
+                     .setTrackSelector(recovery)
                      .setWakeMode(C.WAKE_MODE_LOCAL)
                      .setMediaSourceFactory(new DefaultMediaSourceFactory(() -> new TrackSource(lib))
                              .setLoadErrorHandlingPolicy(
                                  new androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(8)))
                      .build();
+        recovery.attach(player);
         player.setAudioAttributes(AudioAttributes.DEFAULT, true);
         player.setHandleAudioBecomingNoisy(true);
+        applyOffload();
+        lib.prefs.registerOnSharedPreferenceChangeListener(gainChanged);
         session =
             new MediaSession.Builder(this, player)
                 .setSessionActivity(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
@@ -59,6 +68,11 @@ public final class MusicService extends MediaSessionService {
         }
         player.addListener(new Player.Listener() {
             public void onIsPlayingChanged(boolean playing) {
+                timer.removeCallbacks(bookmark);
+                if (playing) timer.postDelayed(bookmark, 30000);
+                savePosition();
+            }
+            public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
                 savePosition();
             }
             public void onMediaItemTransition(MediaItem item, int reason) {
@@ -67,11 +81,30 @@ public final class MusicService extends MediaSessionService {
             }
         });
         updateWakeMode();
-        timer.postDelayed(bookmark, 5000);
+
     }
+    private void applyOffload() {
+        boolean off = PlaybackRenderers.gainMode(lib.prefs) == ReplayGain.Mode.OFF;
+        AudioOffloadPreferences preferences = new AudioOffloadPreferences.Builder()
+            .setAudioOffloadMode(off ? AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+                                     : AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
+            .setIsGaplessSupportRequired(true).build();
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+            .setAudioOffloadPreferences(preferences).build());
+    }
+
+    private final SharedPreferences.OnSharedPreferenceChangeListener gainChanged = (prefs, key) -> {
+        if (!"replayGain".equals(key)) return;
+        boolean prepared = player.getPlaybackState() == Player.STATE_READY
+            || player.getPlaybackState() == Player.STATE_BUFFERING;
+        if (prepared) player.stop();
+        applyOffload();
+        if (prepared) player.prepare();
+    };
+
     private void updateWakeMode() {
         Track t = current();
-        player.setWakeMode(t != null && t.remote() && lib.saved(t.id).isEmpty() && !lib.offline()
+        player.setWakeMode(t != null && t.remote() && !lib.readable(lib.saved(t.id)) && !lib.offline()
                 ? C.WAKE_MODE_NETWORK
                 : C.WAKE_MODE_LOCAL);
     }
@@ -177,6 +210,8 @@ public final class MusicService extends MediaSessionService {
     public void onDestroy() {
         timer.removeCallbacks(bookmark);
         savePosition();
+        lib.prefs.unregisterOnSharedPreferenceChangeListener(gainChanged);
+        recovery.detach();
         player.release();
         session.release();
         super.onDestroy();

@@ -12,6 +12,8 @@ MyMedia is a media player for GrapheneOS and Android 11+. Music combines phone a
 
 Tap an album to browse its songs. Use the **Albums** menu to switch to artists, songs, or Jellyfin favorites. Tap a song to play the current list from that point. The song menu offers **Play next** and **Add to queue**. Tap the mini player for seeking and queue controls. Audio continues with the screen off.
 
+Under **Settings → ReplayGain**, choose **Track** for mixed playlists or **Album** to preserve differences in loudness within an album. Album mode falls back to track gain. The default is **Off**. MyMedia reads gain and peak values exposed by the media extractor, including FLAC/Vorbis comments, Opus R128, MP3 TXXX and iTunes-style M4A tags. Some M4A files using QuickTime metadata keys play at their original level, as does untagged music. Gain affects playback only. With ReplayGain off, MyMedia allows Android to offload audio when the active output supports gapless playback.
+
 Use the song menu to download one song. Inside an album, choose **Actions → Download these songs**. **Actions → Download random mix** picks up to 10, 20, or 30 new Jellyfin songs from the current view. The confirmation shows the total size when Jellyfin supplies it.
 
 MyMedia checks for a readable download when it opens a queued track. **Offline** limits browsing and playback to available phone files and pauses download jobs. **On phone** filters the library while keeping the server connection available. **Remove download** deletes the selected file from the phone.
@@ -21,6 +23,10 @@ Downloads are stored as original audio files. MyMedia keeps the association with
 ## Video
 
 Open a folder under **Videos** or use **Open file**. Tap for controls, double-tap either side to seek ten seconds, and use the player's settings for available tracks. **Open subtitles** accepts an external subtitle file. Leaving the player saves the playback position.
+
+### Audio compatibility
+
+Music and video prefer Android's decoders. For AC-3, E-AC-3, DTS, TrueHD, ALAC, FLAC, A-law and µ-law audio, MyMedia includes an FFmpeg audio fallback that also works in airplane mode. A platform audio decoder that fails on a supported track gets one software retry at the current position. The next item can use the platform decoder again. Movie picture decoding stays with Android. Support for a particular container, codec profile, channel layout and output can vary by device.
 
 ### Movies and shows
 
@@ -38,4 +44,6 @@ Music and video playback run in Android foreground media services with media con
 
 Open the project in Android Studio or use the included Gradle wrapper with Android SDK platform 37 and a JDK supported by Gradle 9.9. Run `./gradlew :app:assembleDebug` for a development APK or `./gradlew :app:assembleRelease` for an unsigned release APK.
 
-The app uses AndroidX Media3 for playback, Android's document picker for the shared download folder, and authenticated Jellyfin REST requests. This version direct-plays original audio and video. Codec support depends on Media3 and the device. The Jellyfin certificate must be trusted by Android.
+The app uses AndroidX Media3 for playback, Android's document picker for the shared download folder, and authenticated Jellyfin REST requests. This version direct-plays original audio and video. The release APK includes the audio fallback for arm64-v8a, armeabi-v7a, x86 and x86_64. The Jellyfin certificate must be trusted by Android.
+
+The native decoder binaries are included for ordinary Gradle builds. To rebuild them on Linux, install Android NDK r28c, set `ANDROID_NDK_HOME` to its directory, and run `third_party/media3-ffmpeg/build-audio.sh`. The script verifies the FFmpeg 6.1.7 source archive before compiling. It also accepts an absolute `FFMPEG_ARCHIVE` path for offline builds. AndroidX bridge sources are from the [Media3 1.8.0 FFmpeg module](https://github.com/androidx/media/tree/1.8.0/libraries/decoder_ffmpeg). The release includes FFmpeg’s source archive. The APK contains the Apache and LGPL license texts under assets/licenses. To run the codec and ReplayGain instrumentation checks on a connected test device, use `./gradlew :app:connectedDebugAndroidTest`.

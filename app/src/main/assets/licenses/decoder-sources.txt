@@ -1,0 +1,15 @@
+MyMedia audio decoder
+
+AndroidX Media3 1.8.0 FFmpeg audio renderer and JNI bridge
+Copyright The Android Open Source Project. Apache License 2.0.
+https://github.com/androidx/media/tree/1.8.0/libraries/decoder_ffmpeg
+
+FFmpeg 6.1.7
+Copyright the FFmpeg developers. GNU Lesser General Public License 2.1 or later.
+https://ffmpeg.org/releases/ffmpeg-6.1.7.tar.xz
+Distributed without warranty. The native library uses LGPL-compatible components.
+The source archive is also available alongside this release.
+
+The MyMedia repository includes the AndroidX bridge, the native build script,
+and the app code required to rebuild, replace the decoder, and sign your own APK.
+https://github.com/CallMeBakugo/MyMedia/tree/v0.3.0/third_party/media3-ffmpeg

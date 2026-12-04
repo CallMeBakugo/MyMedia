@@ -20,6 +20,7 @@ public final class VideoActivity extends Activity {
     private Uri pickedSubtitle;
     private final Player.Listener errors = new Player.Listener() {
         public void onPlayerError(PlaybackException e) {
+            if (service != null && service.recovery.handles(e)) return;
             if (!isFinishing())
                 new AlertDialog.Builder(VideoActivity.this)
                     .setTitle("Video playback failed")

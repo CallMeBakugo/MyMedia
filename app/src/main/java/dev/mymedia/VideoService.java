@@ -19,6 +19,7 @@ public final class VideoService extends MediaSessionService {
         }
     }
     ExoPlayer player;
+    AudioRecovery recovery;
     private MediaSession session;
     private String activeRequest = "";
     Track track;
@@ -67,9 +68,13 @@ public final class VideoService extends MediaSessionService {
         lib = Library.get(this);
         setMediaNotificationProvider(
             new DefaultMediaNotificationProvider.Builder(this).setNotificationId(4802).build());
-        player = new ExoPlayer.Builder(this)
+        PlaybackRenderers renderers = new PlaybackRenderers(this, null);
+        recovery = renderers.recovery;
+        player = new ExoPlayer.Builder(this, renderers)
+                     .setTrackSelector(recovery)
                      .setMediaSourceFactory(new DefaultMediaSourceFactory(() -> new TrackSource(lib)))
                      .build();
+        recovery.attach(player);
         player.setAudioAttributes(new AudioAttributes.Builder()
                                       .setUsage(C.USAGE_MEDIA)
                                       .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -301,6 +306,7 @@ public final class VideoService extends MediaSessionService {
         handler.removeCallbacksAndMessages(null);
         closePlayback();
         session.release();
+        recovery.detach();
         player.release();
         super.onDestroy();
     }
