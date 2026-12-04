@@ -56,7 +56,7 @@ final class Jellyfin {
             lib.prefs.edit().putString("device", device).commit();
         }
         String auth = "MediaBrowser Client=\"MyMedia\", Device=\"Android\", DeviceId=\"" + device
-            + "\", Version=\"0.2.0\"";
+            + "\", Version=\"" + BuildConfig.VERSION_NAME + "\"";
         if (!token.isEmpty())
             auth += ", Token=\"" + token + "\"";
         c.setRequestProperty("Authorization", auth);
