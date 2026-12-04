@@ -20,7 +20,7 @@ final class Library extends SQLiteOpenHelper {
         return instance;
     }
     Library(Context c) {
-        super(c, "library.db", null, 5);
+        super(c, "library.db", null, 6);
         context = c;
         prefs = c.getSharedPreferences("library", 0);
     }
@@ -30,7 +30,7 @@ final class Library extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE copies(id TEXT PRIMARY KEY, uri TEXT NOT NULL)");
         db.execSQL("CREATE TABLE jobs(id TEXT PRIMARY KEY, tree TEXT NOT NULL, partial TEXT DEFAULT '', "
             + "error TEXT DEFAULT '')");
-        onUpgrade(db, 1, 5);
+        onUpgrade(db, 1, 6);
     }
     public void onUpgrade(SQLiteDatabase db, int old, int next) {
         if (old < 3) {
@@ -39,6 +39,10 @@ final class Library extends SQLiteOpenHelper {
         }
         if (old < 4)
             db.execSQL("ALTER TABLE feeds ADD COLUMN subscribed INTEGER NOT NULL DEFAULT 1");
+        if (old < 6) {
+            db.execSQL("CREATE TABLE phone_cache(uri TEXT PRIMARY KEY,fingerprint TEXT UNIQUE,data TEXT)");
+            GPodder.schema(db);
+        }
         if (old < 5) {
             db.execSQL("ALTER TABLE episodes ADD COLUMN notes TEXT NOT NULL DEFAULT ''");
             db.execSQL("ALTER TABLE episodes ADD COLUMN website TEXT NOT NULL DEFAULT ''");
@@ -157,6 +161,8 @@ final class Library extends SQLiteOpenHelper {
         return states;
     }
     List<Track> device(boolean video, Collection<String> copies) {
+        if (prefs.contains(PhoneFolders.key(video)))
+            return PhoneFolders.scan(this, video, copies);
         Set<String> paths = new HashSet<>(), mediaIds = new HashSet<>();
         for (String copy : copies) try {
                 Uri doc = Uri.parse(copy);

@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -12,6 +12,69 @@
     <application android:label="MyMedia" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="content"/>
+                <data android:mimeType="audio/*"/>
+                <data android:mimeType="video/*"/>
+                <data android:mimeType="application/ogg"/>
+                <data android:mimeType="application/x-matroska"/>
+                <data android:mimeType="application/mp4"/>
+                <data android:mimeType="application/flac"/>
+                <data android:mimeType="application/x-flac"/>
+                <data android:mimeType="application/x-ogg"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="content"/>
+                <data android:host="*"/>
+                <data android:mimeType="application/octet-stream"/>
+                <!-- Android 11 uses the simple glob. Later versions can match the suffix directly. -->
+                <data android:pathPattern=".*\\.mp3"/>
+                <data android:pathSuffix=".mp3" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.flac"/>
+                <data android:pathSuffix=".flac" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.m4a"/>
+                <data android:pathSuffix=".m4a" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.m4b"/>
+                <data android:pathSuffix=".m4b" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.opus"/>
+                <data android:pathSuffix=".opus" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.ogg"/>
+                <data android:pathSuffix=".ogg" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.wav"/>
+                <data android:pathSuffix=".wav" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.aac"/>
+                <data android:pathSuffix=".aac" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.mka"/>
+                <data android:pathSuffix=".mka" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.ac3"/>
+                <data android:pathSuffix=".ac3" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.dts"/>
+                <data android:pathSuffix=".dts" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.mp4"/>
+                <data android:pathSuffix=".mp4" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.m4v"/>
+                <data android:pathSuffix=".m4v" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.mkv"/>
+                <data android:pathSuffix=".mkv" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.webm"/>
+                <data android:pathSuffix=".webm" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.mov"/>
+                <data android:pathSuffix=".mov" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.avi"/>
+                <data android:pathSuffix=".avi" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.ts"/>
+                <data android:pathSuffix=".ts" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.m2ts"/>
+                <data android:pathSuffix=".m2ts" tools:targetApi="31"/>
+                <data android:pathPattern=".*\\.ogv"/>
+                <data android:pathSuffix=".ogv" tools:targetApi="31"/>
+            </intent-filter>
         </activity>
         <activity android:name=".VideoActivity" android:exported="false" android:configChanges="orientation|keyboardHidden|screenSize|screenLayout"/>
         <service android:name=".MusicService" android:foregroundServiceType="mediaPlayback" android:exported="false">

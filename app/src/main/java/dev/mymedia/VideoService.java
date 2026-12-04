@@ -22,6 +22,13 @@ public final class VideoService extends MediaSessionService {
     AudioRecovery recovery;
     private MediaSession session;
     private Listening timer;
+    private static VideoService instance;
+    static VideoService active() {
+        return instance == null || instance.activeRequest.isEmpty() ? null : instance;
+    }
+    void closeCurrent() {
+        close(activeRequest);
+    }
     private String activeRequest = "";
     Track track;
     private Uri file, subtitle;
@@ -66,6 +73,7 @@ public final class VideoService extends MediaSessionService {
 
     public void onCreate() {
         super.onCreate();
+        instance = this;
         lib = Library.get(this);
         setMediaNotificationProvider(
             new DefaultMediaNotificationProvider.Builder(this).setNotificationId(4802).build());
@@ -154,7 +162,7 @@ public final class VideoService extends MediaSessionService {
                 : preview  ? 0
                            : track.resumeMs);
     }
-    private void notificationTarget() {
+    Intent reopen() {
         Intent open = new Intent(this, VideoActivity.class)
                           .putExtra("requestKey", activeRequest)
                           .putExtra("preview", preview)
@@ -163,6 +171,10 @@ public final class VideoService extends MediaSessionService {
             open.putExtra("id", track.id);
         else
             open.setData(file);
+        return open;
+    }
+    private void notificationTarget() {
+        Intent open = reopen();
         session.setSessionActivity(PendingIntent.getActivity(
             this, 2, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
     }
@@ -173,7 +185,7 @@ public final class VideoService extends MediaSessionService {
     }
     private void load(long position) {
         player.setWakeMode("mymedia".equals(file.getScheme()) ? C.WAKE_MODE_NETWORK : C.WAKE_MODE_LOCAL);
-        String title = track == null ? file.getLastPathSegment() : track.episodeName();
+        String title = track == null ? PhoneFolders.name(this, file) : track.episodeName();
         MediaItem.Builder item =
             new MediaItem.Builder()
                 .setMediaId(preview     ? "preview"
@@ -283,7 +295,7 @@ public final class VideoService extends MediaSessionService {
             return;
         saveAudio();
         saveWatch(false);
-        if (track == null)
+        if (track == null && file != null)
             getSharedPreferences("VideoActivity", 0)
                 .edit()
                 .putLong(file.toString(),
@@ -312,6 +324,7 @@ public final class VideoService extends MediaSessionService {
     }
     @Override
     public void onDestroy() {
+        instance = null;
         lib.prefs.unregisterOnSharedPreferenceChangeListener(accessChanged);
         handler.removeCallbacksAndMessages(null);
         closePlayback();

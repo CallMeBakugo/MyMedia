@@ -279,9 +279,11 @@ final class Podcasts {
                 db.execSQL("INSERT OR IGNORE INTO episodes(id,feed,title,url,published,inbox,wanted) "
                         + "VALUES(?,?,?,?,?,?,?)",
                     new Object[] {key, id, e.title, e.url, e.date, inbox, auto ? inbox : 0});
-                db.execSQL("UPDATE episodes SET title=?,url=?,published=?,notes=COALESCE(NULLIF(?,''),notes),"
-                    + "website=COALESCE(NULLIF(?,''),website) WHERE id=?",
-                    new Object[] {e.title, e.url, e.date, e.notes, e.website, key});
+                db.execSQL("UPDATE episodes SET "
+                        + "title=?,url=?,published=?,guid=COALESCE(NULLIF(?,''),guid),notes=COALESCE(NULLIF("
+                        + "?,''),notes),"
+                        + "website=COALESCE(NULLIF(?,''),website) WHERE id=?",
+                    new Object[] {e.title, e.url, e.date, e.guid, e.notes, e.website, key});
                 count++;
             }
             db.execSQL("UPDATE feeds SET title=?,checked=?,error='' WHERE id=?",
@@ -371,6 +373,7 @@ final class Podcasts {
             }
         }
         db.execSQL("UPDATE episodes SET wanted=0,error='' WHERE id=?", new Object[] {id});
+        lib.changed();
     }
     void remove(String id, boolean finished) {
         synchronized (Podcasts.class) {
@@ -382,5 +385,6 @@ final class Podcasts {
                 db.execSQL(
                     "UPDATE episodes SET error='Could not remove download' WHERE id=?", new Object[] {id});
         }
+        lib.changed();
     }
 }

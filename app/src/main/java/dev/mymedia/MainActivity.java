@@ -22,11 +22,12 @@ public final class MainActivity extends Activity {
     Library lib;
     TravelLibrary travel;
     MediaHub hub;
-    String videoTab = "Phone";
+    String videoTab = "Phone", musicFilter = "All songs";
     List<Track> serverVideos = new ArrayList<>();
     Covers covers;
     MusicService music;
     final ExecutorService io = Executors.newSingleThreadExecutor();
+    final ExecutorService fileReader = Executors.newSingleThreadExecutor();
     final ExecutorService net = Executors.newSingleThreadExecutor();
     final Handler handler = new Handler(Looper.getMainLooper());
     Runnable openPlayerTick;
@@ -43,7 +44,10 @@ public final class MainActivity extends Activity {
     RowAdapter adapter;
     final BroadcastReceiver changes = new BroadcastReceiver() {
         public void onReceive(Context c, Intent i) {
-            refresh();
+            if (PodcastJobs.PROGRESS.equals(i.getAction()))
+                hub.refreshProgress();
+            else
+                refresh();
         }
     };
     final Player.Listener listener = new Player.Listener() {
@@ -59,6 +63,9 @@ public final class MainActivity extends Activity {
         public void onServiceConnected(ComponentName n, IBinder b) {
             music = ((MusicService.Local) b).service();
             music.player.addListener(listener);
+            openRequestedFile();
+            if (page.equals("Podcasts") && hub.filter.equals("Downloads"))
+                screen();
             if (openPlayerTick != null) {
                 handler.removeCallbacks(openPlayerTick);
                 openPlayerTick.run();
@@ -82,6 +89,8 @@ public final class MainActivity extends Activity {
             hub.archiveShow = state.getString("archiveShow", "");
             hub.show = state.getString("podcastShow", "");
             videoTab = state.getString("videoTab", "Phone");
+            travel.availability = state.getString("videoAvailability", "All titles");
+            musicFilter = state.getString("musicAvailability", "All songs");
             page = state.getString("page", "Music");
             source = state.getString("source", "All");
             group = state.getString("group", "Albums");
@@ -98,16 +107,27 @@ public final class MainActivity extends Activity {
             return WindowInsets.CONSUMED;
         });
         screen();
-        if (!lib.prefs.getBoolean("introduced", false) && state == null)
+        if (state == null)
+            receiveFile(getIntent());
+        else {
+            requestedFile = state.getParcelable("requestedFile");
+            requestedMime = state.getString("requestedMime");
+        }
+        if (!Intent.ACTION_VIEW.equals(getIntent().getAction()) && !lib.prefs.getBoolean("introduced", false)
+            && state == null)
             intro();
     }
     protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
         b.putString("podcastTab", hub.filter);
+        b.putParcelable("requestedFile", requestedFile);
+        b.putString("requestedMime", requestedMime);
         b.putBoolean("archived", hub.archived);
         b.putString("archiveShow", hub.archiveShow);
         b.putString("podcastShow", hub.show);
         b.putString("videoTab", videoTab);
+        b.putString("videoAvailability", travel.availability);
+        b.putString("musicAvailability", musicFilter);
         b.putString("page", page);
         b.putString("source", source);
         b.putString("group", group);
@@ -118,9 +138,10 @@ public final class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         started = true;
-        androidx.core.content.ContextCompat.registerReceiver(this, changes,
-            new IntentFilter("dev.mymedia.CHANGED"),
-            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
+        IntentFilter changesFilter = new IntentFilter("dev.mymedia.CHANGED");
+        changesFilter.addAction(PodcastJobs.PROGRESS);
+        androidx.core.content.ContextCompat.registerReceiver(
+            this, changes, changesFilter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
         bound =
             bindService(new Intent(this, MusicService.class).setAction("local"), binding, BIND_AUTO_CREATE);
         refresh();
@@ -130,6 +151,7 @@ public final class MainActivity extends Activity {
     }
     protected void onStop() {
         started = false;
+        observeVideo(null);
         unregisterReceiver(changes);
         if (openPlayerTick != null) handler.removeCallbacks(openPlayerTick);
         if (music != null)
@@ -142,6 +164,7 @@ public final class MainActivity extends Activity {
     }
     protected void onDestroy() {
         io.shutdownNow();
+        fileReader.shutdownNow();
         net.shutdownNow();
         covers.close();
         handler.removeCallbacksAndMessages(null);
@@ -230,6 +253,10 @@ public final class MainActivity extends Activity {
             hub.file(req, uri);
             return;
         }
+        if (req == 14 || req == 15) {
+            PhoneFolders.add(this, req == 15, uri);
+            return;
+        }
         if (req == 11 || req == 13) {
             try {
                 final int grant =
@@ -245,8 +272,7 @@ public final class MainActivity extends Activity {
                 }
                 lib.prefs.edit().putString("tree", uri.toString()).putBoolean("introduced", true).apply();
                 screen();
-                if (!permitted(false))
-                    permissions(false);
+                toast("Download folder saved.");
             } catch (Exception e) {
                 toast("Folder access was unavailable. Choose a writable folder.");
             }
@@ -283,12 +309,75 @@ public final class MainActivity extends Activity {
         super.onRequestPermissionsResult(r, ps, gs);
         refresh();
     }
-    int refreshVersion;
+    Uri requestedFile;
+    String requestedMime;
+    boolean openingFile;
+    void receiveFile(Intent intent) {
+        if (!Intent.ACTION_VIEW.equals(intent.getAction()))
+            return;
+        Uri uri = intent.getData();
+        if (uri == null || !"content".equals(uri.getScheme())) {
+            toast("Choose a media file from Files.");
+            return;
+        }
+        requestedFile = uri;
+        requestedMime = intent.getType();
+        if ((intent.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
+            try {
+                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException ignored) {
+            }
+        }
+        openRequestedFile();
+    }
+    @Override
+    protected void onNewIntent(Intent incoming) {
+        super.onNewIntent(incoming);
+        setIntent(incoming);
+        receiveFile(incoming);
+    }
+    void openRequestedFile() {
+        if (requestedFile == null || music == null || openingFile)
+            return;
+        Uri uri = requestedFile;
+        String type = requestedMime;
+        openingFile = true;
+        fileReader.execute(() -> {
+            String name = PhoneFolders.name(this, uri);
+            int kind = PhoneFolders.kind(type, name);
+            Track track = kind == 1 ? PhoneFolders.metadata(this, uri, name, false) : null;
+            runOnUiThread(() -> {
+                openingFile = false;
+                if (isDestroyed())
+                    return;
+                if (!uri.equals(requestedFile)) {
+                    openRequestedFile();
+                    return;
+                }
+                if (!started || music == null)
+                    return;
+                requestedFile = null;
+                if (kind == 2)
+                    openVideo(uri);
+                else if (track != null) {
+                    Intent hold =
+                        new Intent(this, MusicService.class).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    hold.setClipData(ClipData.newRawUri("Media", uri));
+                    startService(hold);
+                    play(Collections.singletonList(track), 0);
+                } else
+                    toast("Unsupported media file.");
+            });
+        });
+    }
+    volatile int refreshVersion;
     void refresh() {
         if (isDestroyed())
             return;
         int version = ++refreshVersion;
         io.execute(() -> {
+            if (version != refreshVersion)
+                return;
             Map<String, String> copies = lib.available();
             Map<String, String> states = lib.jobStates();
             List<Track> r = lib.remoteTracks(false);
@@ -427,6 +516,8 @@ public final class MainActivity extends Activity {
         tab.setOnClickListener(v -> {
             if (name.equals(page)) return;
             page = name;
+            if (name.equals("Videos") && videoTab.equals("Phone"))
+                offerFolders(true);
             detail = "";
             search = "";
             list = null;
@@ -479,6 +570,28 @@ public final class MainActivity extends Activity {
         }
         gap(body, 8);
     }
+    void offerFolders(boolean video) {
+        String key = PhoneFolders.key(video);
+        if (lib.prefs.contains(key) || lib.prefs.getBoolean(key + "Asked", false))
+            return;
+        lib.prefs.edit().putBoolean(key + "Asked", true).apply();
+        new AlertDialog.Builder(this)
+            .setTitle(video ? "Choose video folders" : "Choose music folders")
+            .setMessage(
+                "Choose which folders MyMedia should browse on this phone. You can add more folders later.")
+            .setPositiveButton("Choose folder", (d, w) -> PhoneFolders.pick(this, video))
+            .setNegativeButton("Later", null)
+            .show();
+    }
+    void fitLibraryTools(LinearLayout tools) {
+        int available = dp(getResources().getConfiguration().screenWidthDp) - body.getPaddingLeft()
+            - body.getPaddingRight();
+        tools.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        if (tools.getMeasuredWidth() > available) {
+            tools.setOrientation(LinearLayout.VERTICAL);
+            tools.setGravity(Gravity.START);
+        }
+    }
     void pickVideo() {
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType("video/*"), 12);
@@ -488,8 +601,10 @@ public final class MainActivity extends Activity {
         if (vid) {
             travel.tabs();
         } else {
-            sectionTabs(new String[]{"All", "On phone", "Jellyfin"}, source, "Show ", choice -> {
+            sectionTabs(new String[] {"All", "On phone", "Jellyfin", "Downloads"}, source, "Show ", choice -> {
                 source = choice;
+                if (choice.equals("On phone"))
+                    offerFolders(false);
                 detail = "";
                 list = null;
                 screen();
@@ -508,6 +623,9 @@ public final class MainActivity extends Activity {
             title.setEllipsize(TextUtils.TruncateAt.END);
             weight(row, title);
         }
+        if (vid && videoTab.equals("Phone") && detail.isEmpty())
+            body.addView(
+                action("Folders", "Choose video folders", () -> PhoneFolders.manage(this, true), false));
         if (vid && !videoTab.equals("Phone")) {
             travel.render();
             return;
@@ -516,6 +634,27 @@ public final class MainActivity extends Activity {
             LinearLayout row = line();
             body.addView(row);
             row.addView(action(group + "  ▾", "Browse " + group, this::groups, false));
+            if (source.equals("Jellyfin") && !lib.offline()) {
+                gap(row, 8);
+                String[] choices = {"All songs", "Downloaded", "Not downloaded"};
+                row.addView(action(musicFilter + " ▾", "Filter by download status",
+                    ()
+                        -> new AlertDialog.Builder(this)
+                            .setTitle("Download status")
+                            .setItems(choices,
+                                (d, w) -> {
+                                    musicFilter = choices[w];
+                                    screen();
+                                })
+                            .show(),
+                    false));
+            }
+            if (source.equals("On phone")) {
+                gap(row, 8);
+                row.addView(
+                    action("Folders", "Choose music folders", () -> PhoneFolders.manage(this, false), false));
+            }
+            fitLibraryTools(row);
             gap(body, 4);
         }
         if (!search.isEmpty())
@@ -529,14 +668,16 @@ public final class MainActivity extends Activity {
             empty.setGravity(Gravity.CENTER);
             pad(empty, 12, 8);
             stretch(body, empty);
-            String msg = !loaded    ? "Reading library…"
-                : vid               ? "No videos here"
-                : !search.isEmpty() ? "No matches"
-                : lib.offline()     ? "No matching songs on this phone"
-                                    : "No music here yet";
+            String msg = !loaded                     ? "Reading library…"
+                : !vid && source.equals("Downloads") ? "No Jellyfin music downloaded"
+                : vid                                ? "No videos here"
+                : !search.isEmpty()                  ? "No matches"
+                : lib.offline()                      ? "No matching songs on this phone"
+                                                     : "No music here yet";
             empty.addView(label(msg, 20, INK, true));
             if (loaded) {
-                if (!permitted(vid))
+                if (!permitted(vid) && !lib.prefs.contains(PhoneFolders.key(vid))
+                    && !source.equals("Downloads"))
                     empty.addView(action(vid ? "Allow video access" : "Allow music access",
                         "Allow access to phone media", () -> permissions(vid), true));
                 if (!vid && !lib.offline() && lib.scope().isEmpty())
@@ -600,15 +741,20 @@ public final class MainActivity extends Activity {
         if (vid)
             available.addAll(videos);
         else {
-            if (!source.equals("Jellyfin"))
+            if (!source.equals("Jellyfin") && !source.equals("Downloads"))
                 available.addAll(audio);
             for (Track t : remote)
-                if (!(lib.offline() || source.equals("On phone")) || saved.containsKey(t.id))
+                if (!(lib.offline() || source.equals("On phone") || source.equals("Downloads"))
+                    || saved.containsKey(t.id))
                     available.add(t);
         }
         String query = search.toLowerCase(Locale.ROOT);
         shown = new ArrayList<>();
         for (Track t : available) {
+            if (!vid && source.equals("Jellyfin") && !lib.offline()
+                && (musicFilter.equals("Downloaded") && !saved.containsKey(t.id)
+                    || musicFilter.equals("Not downloaded") && saved.containsKey(t.id)))
+                continue;
             if (!vid && group.equals("Favorites") && !t.favorite)
                 continue;
             if (!detail.isEmpty() && !detail.equals(groupKey(t)))
@@ -727,7 +873,8 @@ public final class MainActivity extends Activity {
     void openVideo(Uri uri) {
         if (music != null)
             music.player.pause();
-        startActivity(new Intent(this, VideoActivity.class).setData(uri));
+        startActivity(
+            new Intent(this, VideoActivity.class).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
     }
     void play(List<Track> tracks, int index) {
         if (music == null || tracks.isEmpty()) {
@@ -954,6 +1101,8 @@ public final class MainActivity extends Activity {
             if (music != null)
                 music.enforceOffline(saved.keySet());
         } else {
+            if (music != null && music.spoken)
+                music.alignPodcasts(music.stored(true));
             Downloads.schedule(lib);
             WatchSync.schedule(lib);
         }
@@ -966,8 +1115,21 @@ public final class MainActivity extends Activity {
         LinearLayout s = col();
         scroll.addView(s);
 
-        setting(s, "Library", "Ready for travel", "Check readable offline copies and unfinished downloads",
-            hub::travel);
+        setting(s, "Library", "Music folders", "Choose folders to browse on this phone",
+            () -> PhoneFolders.manage(this, false));
+        setting(s, "", "Video folders", "Choose folders to browse on this phone",
+            () -> PhoneFolders.manage(this, true));
+        setting(
+            s, "", "Ready for travel", "Check readable offline copies and unfinished downloads", hub::travel);
+        GPodder g = new GPodder(lib);
+        setting(s, "Podcasts", "Nextcloud GPodderSync",
+            g.base.isEmpty() ? "Connect a Nextcloud account"
+                             : g.account.getString("error",
+                                   g.account.getLong("last", 0) == 0 ? "Ready to sync"
+                                                                     : "Last synced "
+                                           + java.text.DateFormat.getDateTimeInstance().format(
+                                               new Date(g.account.getLong("last", 0)))),
+            hub::cloud);
         setting(s, "", "Playback statistics", "Listening time, history and streaks", () -> hub.stats(""));
         setting(s, "", "Back up MyMedia", "Export encrypted settings and history",
             () -> hub.pick(MediaHub.BACKUP));
@@ -1016,7 +1178,7 @@ public final class MainActivity extends Activity {
                             (d, w) -> {
                                 Downloads.suspend(lib);
                                 if (music != null)
-                                    music.clear();
+                                    music.clearMusicQueue();
                                 lib.prefs.edit()
                                     .remove("scope")
                                     .remove("token")
@@ -1091,7 +1253,7 @@ public final class MainActivity extends Activity {
                         if (isDestroyed() || !dialog.isShowing())
                             return;
                         if (!api.scope.equals(lib.scope()) && music != null)
-                            music.clear();
+                            music.clearMusicQueue();
                         api.remember();
                         dialog.dismiss();
                         refresh();
@@ -1148,10 +1310,55 @@ public final class MainActivity extends Activity {
     static String time(long ms) {
         return String.format(Locale.ROOT, "%d:%02d", Math.max(0, ms) / 60000, Math.max(0, ms) / 1000 % 60);
     }
+    VideoService observedVideo;
+    final Player.Listener videoUpdates = new Player.Listener() {
+        public void onEvents(Player p, Player.Events e) {
+            if (started)
+                mini();
+        }
+    };
+    void observeVideo(VideoService v) {
+        if (observedVideo == v)
+            return;
+        if (observedVideo != null)
+            observedVideo.player.removeListener(videoUpdates);
+        observedVideo = v;
+        if (v != null)
+            v.player.addListener(videoUpdates);
+    }
     void mini() {
         if (mini == null)
             return;
         mini.removeAllViews();
+        VideoService video = VideoService.active();
+        observeVideo(started ? video : null);
+        if (video != null && started) {
+            LinearLayout row = line();
+            pad(row, 12, 4);
+            row.setBackgroundColor(CARD);
+            TextView title =
+                label(Objects.toString(video.player.getMediaMetadata().title, "Video"), 15, INK, true);
+            title.setMaxLines(1);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            weight(row, title);
+            row.setOnClickListener(v -> startActivity(video.reopen()));
+            row.addView(action(video.player.getPlayWhenReady() ? "Ⅱ" : "▶", "Play or pause video", () -> {
+                if (video.player.getPlayWhenReady())
+                    video.player.pause();
+                else {
+                    if (video.player.getPlaybackState() == Player.STATE_ENDED)
+                        video.player.seekTo(0);
+                    video.player.play();
+                }
+            }, false));
+            row.addView(action("×", "Close video", () -> {
+                video.closeCurrent();
+                mini();
+            }, false));
+            mini.addView(row);
+            mini.addView(new PlaybackScrubber(this, video.player), -1, dp(32));
+            return;
+        }
         if (music == null || music.current() == null)
             return;
         Track t = music.current();
@@ -1172,6 +1379,7 @@ public final class MainActivity extends Activity {
             music.player.getPlayWhenReady() ? "Ⅱ" : "▶", "Play or pause", () -> music.toggle(), false));
         row.addView(action("›|", music.spoken ? "Next episode" : "Next song", () -> music.player.seekToNextMediaItem(), false));
         mini.addView(row);
+        mini.addView(new PlaybackScrubber(this, music.player), -1, dp(32));
     }
     void queueDialog() {
         if (music != null && music.spoken) {

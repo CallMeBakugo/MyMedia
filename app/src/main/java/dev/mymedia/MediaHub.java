@@ -25,7 +25,28 @@ final class MediaHub {
     void button(LinearLayout row, String title, Runnable run) {
         row.addView(a.action(title, title, run, false));
     }
+    LinearLayout refreshPanel;
+    TextView refreshText;
+    ProgressBar progress;
+    void refreshProgress() {
+        if (refreshPanel == null)
+            return;
+        PodcastJobs.Progress p = PodcastJobs.progress;
+        refreshPanel.setVisibility(p == null ? View.GONE : View.VISIBLE);
+        if (p != null) {
+            refreshText.setText("Refreshing podcasts · " + p.done() + " of " + p.total());
+            progress.setMax(Math.max(1, p.total()));
+            progress.setProgress(p.done());
+        }
+    }
     void podcasts() {
+        refreshPanel = a.col();
+        refreshText = a.label("", 14, a.MINT, false);
+        progress = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
+        refreshPanel.addView(refreshText);
+        refreshPanel.addView(progress);
+        a.body.addView(refreshPanel);
+        refreshProgress();
         if (!show.isEmpty() && !"1".equals(lib.value("SELECT subscribed FROM feeds WHERE id=?", show)))
             show = "";
         if (archived && !archiveShow.isEmpty()
@@ -63,6 +84,28 @@ final class MediaHub {
                     button(controls, "Unsubscribe", () -> unsubscribe(feed));
                 }
             }
+        }
+        if (!archived && selected.isEmpty() && filter.equals("Downloads")) {
+            List<String> pending = new ArrayList<>(), labels = new ArrayList<>();
+            try (Cursor c = pod.db.rawQuery(
+                     "SELECT id,title,error FROM episodes WHERE wanted>0 OR error<>'' ORDER BY published DESC",
+                     null)) {
+                while (c.moveToNext()) {
+                    pending.add(c.getString(0));
+                    labels.add(c.getString(1) + (c.getString(2).isEmpty() ? " · Queued" : " · Failed"));
+                }
+            }
+            if (!pending.isEmpty())
+                a.body.addView(a.action("Pending downloads · " + pending.size(), "Pending downloads",
+                    ()
+                        -> new AlertDialog.Builder(a)
+                            .setTitle("Pending downloads")
+                            .setItems(labels.toArray(new String[0]), (d, i) -> episode(pending.get(i)))
+                            .show(),
+                    false));
+            if (a.music != null)
+                new PodcastQueue(a).embed(a.body);
+            return;
         }
         boolean feeds = (archived || filter.equals("Shows")) && selected.isEmpty();
         List<String> ids = new ArrayList<>(), titles = new ArrayList<>(), details = new ArrayList<>();
@@ -162,13 +205,17 @@ final class MediaHub {
         return true;
     }
     void menu() {
-        String[] choices = {"Podcast queue", "Archived", "Refresh now", "Clear inbox", "Ready for travel",
-            "Import OPML", "Import database"};
+        List<String> entries = new ArrayList<>(Arrays.asList("Podcast queue", "Archived", "Refresh now"));
+        if (!new GPodder(lib).base.isEmpty())
+            entries.add("Sync with Nextcloud");
+        entries.addAll(Arrays.asList("Clear inbox", "Ready for travel", "Import OPML", "Import database"));
+        String[] choices = entries.toArray(new String[0]);
         new AlertDialog.Builder(a)
             .setTitle("Podcast actions")
             .setItems(choices, (dialog, index) -> {
                 switch (choices[index]) {
                     case "Refresh now" -> refresh();
+                    case "Sync with Nextcloud" -> cloudSync();
                     case "Podcast queue" -> queue(true);
                     case "Archived" -> {
                         archived = true;
@@ -213,6 +260,10 @@ final class MediaHub {
             a.toast("Offline mode is on.");
             return;
         }
+        if (PodcastJobs.progress != null) {
+            refreshProgress();
+            return;
+        }
         task(()
                  -> PodcastJobs.refreshAll(pod) == 0
                 ? "Subscriptions refreshed."
@@ -236,6 +287,94 @@ final class MediaHub {
                 if (!a.isDestroyed()) {
                     a.toast(text);
                     a.refresh();
+                }
+            });
+        });
+    }
+    boolean cloudBusy;
+    void cloud() {
+        GPodder g = new GPodder(lib);
+        if (g.base.isEmpty()) {
+            cloudAccount(g);
+            return;
+        }
+        new AlertDialog.Builder(a)
+            .setTitle("Nextcloud GPodderSync")
+            .setMessage(g.user + " · " + g.base + "\n"
+                + g.account.getString("error", "Subscriptions and playback progress sync hourly while online."))
+            .setPositiveButton("Sync now", (d, w) -> cloudSync())
+            .setNeutralButton("Account", (d, w) -> cloudAccount(g))
+            .setNegativeButton("Close", null)
+            .show();
+    }
+    void cloudSync() {
+        if (lib.offline()) {
+            a.toast("Offline mode is on.");
+            return;
+        }
+        if (cloudBusy) {
+            a.toast("Podcast sync is running.");
+            return;
+        }
+        cloudBusy = true;
+        a.toast("Syncing podcasts with Nextcloud…");
+        task(() -> {
+            try {
+                return GPodder.sync(lib);
+            } catch (java.io.IOException e) {
+                return e.getMessage();
+            } finally {
+                a.runOnUiThread(() -> cloudBusy = false);
+            }
+        });
+    }
+    void cloudAccount(GPodder g) {
+        LinearLayout form = a.col();
+        a.pad(form, 20, 4);
+        EditText url = a.input("Nextcloud HTTPS address"), user = a.input("Username"),
+                 pass = password("Nextcloud app password");
+        url.setText(g.base);
+        user.setText(g.user);
+        form.addView(url);
+        form.addView(user);
+        form.addView(pass);
+        AlertDialog.Builder setup =
+            new AlertDialog.Builder(a)
+                .setTitle("Nextcloud GPodderSync")
+                .setMessage(
+                    "Enable GPodderSync in Nextcloud and create an app password in Security. Connecting syncs "
+                    + "subscription URLs, including private feeds, and episode progress to this account.")
+                .setView(form)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Connect", null);
+        if (!g.base.isEmpty())
+            setup.setNeutralButton("Disconnect", (d, w) -> changeCloud("", "", ""));
+        AlertDialog dialog = setup.create();
+        dialog.setOnShowListener(d -> dialog.getButton(-1).setOnClickListener(v -> {
+            try {
+                String base = GPodder.server(url.getText().toString()), name = user.getText().toString().trim();
+                String secret = pass.getText().toString();
+                if (name.isEmpty() || secret.isEmpty()) {
+                    pass.setError("Enter your username and app password.");
+                    return;
+                }
+                dialog.dismiss();
+                changeCloud(base, name, secret);
+            } catch (IOException e) {
+                url.setError("Enter your Nextcloud HTTPS address, including its base path.");
+            }
+        }));
+        dialog.show();
+    }
+    void changeCloud(String base, String user, String pass) {
+        a.net.execute(() -> {
+            GPodder.configure(lib, base, user, pass);
+            PodcastJobs.schedule(lib);
+            a.runOnUiThread(() -> {
+                if (!a.isDestroyed()) {
+                    a.screen();
+                    if (!base.isEmpty())
+                        cloudSync();
                 }
             });
         });

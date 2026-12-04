@@ -17,8 +17,8 @@ final class PortableBackup {
     static final byte[] MAGIC = {'M', 'y', 'M', 'e', 'd', 'i', 'a', 1};
     static final String[] TABLES = {"feeds", "episodes", "listening", "imported_time", "watch", "tracks"};
     static final String[] COLUMNS = {"id,url,title,automatic,checked,login,password,subscribed",
-        "id,feed,title,url,published,inbox,played,position,notes,website", "day,kind,item,title,ms", "item,month,title,ms",
-        "id,scope,position,played,stamp,dirty", "id,scope,data,video"};
+        "id,feed,title,url,published,inbox,played,position,notes,website,guid,total", "day,kind,item,title,ms",
+        "item,month,title,ms", "id,scope,position,played,stamp,dirty", "id,scope,data,video"};
     static Cipher cipher(char[] pass, byte[] salt, byte[] nonce, int mode) throws Exception {
         PBEKeySpec spec = new PBEKeySpec(pass, salt, 210000, 256);
         try {
@@ -36,7 +36,8 @@ final class PortableBackup {
     static boolean portable(String key) {
         return Arrays
                    .asList("server", "replayGain", "offline", "introduced", "queue", "current", "position",
-                       "pod.queue", "pod.current", "pod.position", "spoken")
+                       "pod.queue", "pod.current", "pod.currentId", "pod.position", "pod.downloadsOnly",
+                       "spoken")
                    .contains(key)
             || key.startsWith("videoLibraries:") || key.startsWith("audio:jf:");
     }
@@ -233,10 +234,12 @@ final class PortableBackup {
                             case "episodes" ->
                                 "UPDATE SET "
                                     + "played=MAX(played,excluded.played),inbox=MIN(inbox,excluded.inbox),"
+                                    + "guid=CASE WHEN guid='' THEN excluded.guid ELSE guid "
+                                    + "END,total=MAX(total,excluded.total),"
                                     + "notes=CASE WHEN notes='' THEN excluded.notes ELSE notes END,"
                                     + "website=CASE WHEN website='' THEN excluded.website ELSE website END,"
                                     + "position=CASE WHEN MAX(played,excluded.played)=1 THEN 0 WHEN "
-                                      + "position>0 "
+                                    + "position>0 "
                                     + "THEN position ELSE excluded.position END";
                             case "watch" ->
                                 "UPDATE SET "
@@ -255,7 +258,9 @@ final class PortableBackup {
                                     continue;
                                 }
                                 if (name.equals("episodes") && i >= 8 && !r.hasNext()) {
-                                    row[i] = ""; // Older backups predate episode notes.
+                                    row[i] = cols[i].equals("total")
+                                        ? 0
+                                        : ""; // Older backups have fewer episode columns.
                                     continue;
                                 }
                                 if (r.peek() == JsonToken.NULL)

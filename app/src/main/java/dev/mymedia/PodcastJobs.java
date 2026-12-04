@@ -7,17 +7,27 @@ import android.net.*;
 import java.util.concurrent.*;
 
 public final class PodcastJobs extends JobService {
-    private static final int REFRESH = 4806, DOWNLOAD = 4807, MANUAL = 4808;
+    private static final int REFRESH = 4806, DOWNLOAD = 4807, MANUAL = 4808, SYNC = 4810;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final java.util.Map<Integer, Future<?>> work = new java.util.HashMap<>();
     static void schedule(Library lib) {
         JobScheduler jobs = lib.context.getSystemService(JobScheduler.class);
+        ComponentName service = new ComponentName(lib.context, PodcastJobs.class);
+        if (lib.offline()
+            || lib.context.getSharedPreferences("nextcloudPodcasts", 0).getString("base", "").isEmpty())
+            jobs.cancel(SYNC);
+        else if (jobs.getPendingJob(SYNC) == null)
+            jobs.schedule(new JobInfo.Builder(SYNC, service)
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPeriodic(60 * 60 * 1000L)
+                    .setPersisted(true)
+                    .build());
         if (lib.offline() || "0".equals(lib.value("SELECT COUNT(*) FROM feeds WHERE id<>?", ""))) {
             for (int id : new int[] {REFRESH, DOWNLOAD, MANUAL})
                 jobs.cancel(id);
             return;
         }
-        ComponentName service = new ComponentName(lib.context, PodcastJobs.class);
+
         if ("0".equals(lib.value("SELECT COUNT(*) FROM feeds WHERE subscribed=1 AND id<>?", "")))
             jobs.cancel(REFRESH);
         else if (jobs.getPendingJob(REFRESH) == null)
@@ -44,9 +54,18 @@ public final class PodcastJobs extends JobService {
             return e.getMessage();
         return "Could not complete request. Check connection, feed access and storage.";
     }
-    static int refreshAll(Podcasts pod) {
+    static final String PROGRESS = "dev.mymedia.PODCAST_PROGRESS";
+    record Progress(int done, int total) {}
+    static volatile Progress progress;
+    private static void report(Podcasts pod, Progress next) {
+        progress = next;
+        pod.lib.context.sendBroadcast(new Intent(PROGRESS).setPackage(pod.lib.context.getPackageName()));
+    }
+    static synchronized int refreshAll(Podcasts pod) {
         int failures = 0;
         try (Cursor c = pod.db.rawQuery("SELECT id FROM feeds WHERE subscribed=1", null)) {
+            int done = 0, total = c.getCount();
+            report(pod, new Progress(0, total));
             while (c.moveToNext() && !pod.lib.offline() && !Thread.currentThread().isInterrupted()) {
                 String id = c.getString(0);
                 try {
@@ -55,7 +74,10 @@ public final class PodcastJobs extends JobService {
                     pod.db.execSQL("UPDATE feeds SET error=? WHERE id=? AND subscribed=1", new Object[] {failure(e), id});
                     failures++;
                 }
+                report(pod, new Progress(++done, total));
             }
+        } finally {
+            report(pod, null);
         }
         schedule(pod.lib);
         pod.lib.changed();
@@ -68,7 +90,12 @@ public final class PodcastJobs extends JobService {
             Library lib = Library.get(this);
             Podcasts p = new Podcasts(lib);
             if (!lib.offline()) {
-                if (id == REFRESH)
+                if (id == SYNC) {
+                    try {
+                        GPodder.sync(lib);
+                    } catch (Exception ignored) { /* Status is saved for Settings. */
+                    }
+                } else if (id == REFRESH)
                     refreshAll(p);
                 else
                     drain(p, id == MANUAL ? 2 : 1);

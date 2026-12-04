@@ -15,7 +15,9 @@ public final class VideoActivity extends Activity {
     private PlayerView view;
     private ExoPlayer player;
     private VideoService service;
-    private boolean bound;
+    private boolean bound, minimized;
+    private PlaybackScrubber timeline;
+    private FrameLayout frame;
     private String requestKey;
     private Uri pickedSubtitle;
     private final Player.Listener errors = new Player.Listener() {
@@ -36,6 +38,11 @@ public final class VideoActivity extends Activity {
                 service.open(getIntent(), requestKey);
                 player = service.player;
                 view.setPlayer(player);
+                if (timeline != null)
+                    frame.removeView(timeline);
+                timeline = new PlaybackScrubber(VideoActivity.this, player);
+                frame.addView(timeline, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+                timeline.setVisibility(view.isControllerFullyVisible() ? View.GONE : View.VISIBLE);
                 player.addListener(errors);
                 if (pickedSubtitle != null) {
                     service.chooseSubtitle(pickedSubtitle);
@@ -60,7 +67,7 @@ public final class VideoActivity extends Activity {
         if (requestKey == null)
             requestKey = UUID.randomUUID().toString();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        FrameLayout frame = new FrameLayout(this);
+        frame = new FrameLayout(this);
         view = new PlayerView(this);
         frame.addView(view);
         view.setShowSubtitleButton(true);
@@ -69,7 +76,7 @@ public final class VideoActivity extends Activity {
         LinearLayout actions = new LinearLayout(this);
         Button back = new Button(this);
         back.setText("‹  Library");
-        back.setOnClickListener(v -> finish());
+        back.setOnClickListener(v -> minimize());
         actions.addView(back);
         Button subs = new Button(this);
         subs.setText("Open subtitles");
@@ -79,8 +86,11 @@ public final class VideoActivity extends Activity {
                 8));
         actions.addView(subs);
         frame.addView(actions, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START));
-        view.setControllerVisibilityListener(
-            (PlayerView.ControllerVisibilityListener) actions::setVisibility);
+        view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) visibility -> {
+            actions.setVisibility(visibility);
+            if (timeline != null)
+                timeline.setVisibility(visibility == View.VISIBLE ? View.GONE : View.VISIBLE);
+        });
         GestureDetector gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override
             public boolean onDown(android.view.MotionEvent e) {
@@ -107,9 +117,23 @@ public final class VideoActivity extends Activity {
             WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
     }
 
+    private void minimize() {
+        minimized = true;
+        startActivity(new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        finish();
+    }
+    @Override
+    public void onBackPressed() {
+        minimize();
+    }
     protected void onStart() {
         super.onStart();
         Intent intent = new Intent(this, VideoService.class);
+        if (getIntent().getData() != null) {
+            intent.setClipData(ClipData.newRawUri("Video", getIntent().getData()));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
         startService(intent);
         bound = bindService(intent.setAction("local"), connection, BIND_AUTO_CREATE);
     }
@@ -118,7 +142,7 @@ public final class VideoActivity extends Activity {
             player.removeListener(errors);
             view.setPlayer(null);
         }
-        if (isFinishing() && service != null)
+        if (isFinishing() && !minimized && service != null)
             service.close(requestKey);
         if (bound)
             unbindService(connection);

@@ -14,6 +14,7 @@ final class TravelLibrary {
     private final Library lib;
     private List<Track> waitingForFolder;
     private boolean loading;
+    String availability = "All titles";
     static final Comparator<Track> ORDER =
         Comparator.comparing((Track t) -> t.series, String.CASE_INSENSITIVE_ORDER)
             .thenComparingInt(t -> t.disc)
@@ -26,6 +27,8 @@ final class TravelLibrary {
     void tabs() {
         a.sectionTabs(new String[]{"Phone", "Movies", "Shows", "Downloads"}, a.videoTab, "Video source ", tab -> {
             a.videoTab = tab;
+            if (tab.equals("Phone"))
+                a.offerFolders(true);
             a.detail = "";
             a.search = "";
             a.list = null;
@@ -46,7 +49,25 @@ final class TravelLibrary {
                 tools.addView(
                     a.action(loading ? "Loading…" : "Refresh", "Refresh videos", this::sync, false));
         }
-        if (tools.getChildCount() > 0) a.body.addView(tools);
+        if (!downloads && !lib.offline()) {
+            a.gap(tools, 5);
+            String[] choices = {"All titles", "Downloaded", "Not downloaded"};
+            tools.addView(a.action(availability + " ▾", "Filter by download status",
+                ()
+                    -> new AlertDialog.Builder(a)
+                        .setTitle("Download status")
+                        .setItems(choices,
+                            (d, w) -> {
+                                availability = choices[w];
+                                a.screen();
+                            })
+                        .show(),
+                false));
+        }
+        if (tools.getChildCount() > 0) {
+            a.fitLibraryTools(tools);
+            a.body.addView(tools);
+        }
         if (!a.search.isEmpty())
             a.body.addView(a.action("“" + a.search + "”  ×", "Clear search", () -> {
                 a.search = "";
@@ -61,6 +82,10 @@ final class TravelLibrary {
                 if (!saved && !a.jobs.containsKey(t.id))
                     continue;
             } else if (!enabled.contains(t.libraryId) || shows == t.seriesId.isEmpty())
+                continue;
+            if (!downloads && !lib.offline()
+                && (availability.equals("Downloaded") && !saved
+                    || availability.equals("Not downloaded") && saved))
                 continue;
             if (lib.offline() && !saved)
                 continue;

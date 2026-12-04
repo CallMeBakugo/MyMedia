@@ -18,6 +18,38 @@ final class PodcastQueue {
     private final TextView empty;
     private final ItemTouchHelper drag;
     private AlertDialog dialog;
+    private boolean embedded;
+    private boolean listening;
+    void embed(LinearLayout parent) {
+        embedded = true;
+        parent.addView(empty);
+        a.stretch(parent, list);
+        list.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            public void onViewAttachedToWindow(View v) {
+                listen();
+            }
+            public void onViewDetachedFromWindow(View v) {
+                stop();
+            }
+        });
+        listen();
+    }
+    private void listen() {
+        if (!listening) {
+            music.player.addListener(playback);
+            music.lib.prefs.registerOnSharedPreferenceChangeListener(saved);
+            listening = true;
+        }
+        refresh();
+    }
+    private void stop() {
+        if (!listening)
+            return;
+        music.player.removeListener(playback);
+        music.lib.prefs.unregisterOnSharedPreferenceChangeListener(saved);
+        list.removeCallbacks(refresh);
+        listening = false;
+    }
     private String moving, neighbor;
     private boolean after, cancelled;
     private final Player.Listener playback = new Player.Listener() {
@@ -123,26 +155,26 @@ final class PodcastQueue {
         panel.addView(list);
         dialog = new AlertDialog.Builder(a).setTitle("Podcast queue").setView(panel)
             .setNegativeButton("Close", null).create();
-        dialog.setOnDismissListener(d -> {
-            music.player.removeListener(playback);
-            music.lib.prefs.unregisterOnSharedPreferenceChangeListener(saved);
-            list.removeCallbacks(refresh);
-        });
+        dialog.setOnDismissListener(d -> stop());
         dialog.show();
-        music.player.addListener(playback);
-        music.lib.prefs.registerOnSharedPreferenceChangeListener(saved);
-        refresh();
+        listen();
     }
     private void scheduleRefresh() {
-        if (dialog != null && dialog.isShowing() && moving == null) {
+        if (listening && moving == null) {
             list.removeCallbacks(refresh);
             list.post(refresh);
         }
     }
     private void refresh() {
-        if (moving != null || dialog == null || !dialog.isShowing()) return;
+        if (moving != null || !listening)
+            return;
         rows.clear();
-        rows.addAll(music.spoken ? music.queue : music.stored(true));
+        rows.addAll(music.stored(true));
+        if (embedded) {
+            Set<String> ready = music.pods.copies();
+            rows.removeIf(t -> !ready.contains(t.id));
+            empty.setText("No downloaded episodes.");
+        }
         empty.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
         list.setVisibility(rows.isEmpty() ? View.GONE : View.VISIBLE);
         adapter.notifyDataSetChanged();
@@ -165,6 +197,8 @@ final class PodcastQueue {
             words.addView(title);
             subtitle = a.label("", 13, a.MUTED, false);
             words.addView(subtitle);
+            if (embedded)
+                a.headerAction(row, R.drawable.nav_more, "Episode options", () -> a.hub.episode(track.id));
             handle = new ImageButton(a);
             handle.setImageResource(R.drawable.queue_handle);
             handle.setColorFilter(a.MUTED);
@@ -178,11 +212,9 @@ final class PodcastQueue {
                     return;
                 }
                 a.startService(new Intent(a, MusicService.class));
-                if (music.spoken && music.current() != null && track.id.equals(music.current().id)) {
-                    music.player.prepare();
-                    music.player.play();
-                } else music.playEpisode(track);
-                dialog.dismiss();
+                music.playEpisode(track, embedded);
+                if (dialog != null)
+                    dialog.dismiss();
             });
         }
     }

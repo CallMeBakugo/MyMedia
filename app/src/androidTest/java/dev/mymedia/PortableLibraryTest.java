@@ -194,6 +194,55 @@ public class PortableLibraryTest {
     }
 
     @Test
+    public void nextcloudProgressMatchesGuidAndHonorsNewerLocalChanges() throws Exception {
+        String url = "https://example.invalid/audio";
+        String feed = pod.subscribe(url, "", "", false);
+        String id = Podcasts.episodeId(feed, "p1", "");
+        pod.db.execSQL("INSERT INTO episodes(id,feed,title,url,guid,inbox,position) VALUES(?,?,?,?,?,1,0)",
+            new Object[] {id, feed, "One", url + "/new-location", "p1"});
+        org.json.JSONObject action = new org.json.JSONObject()
+                                         .put("action", "PLAY")
+                                         .put("podcast", url)
+                                         .put("guid", "p1")
+                                         .put("episode", url + "/old-location")
+                                         .put("total", 120)
+                                         .put("position", 18)
+                                         .put("timestamp", "2024-01-03T12:00:00+00:00");
+        org.json.JSONArray actions = new org.json.JSONArray().put(action);
+        GPodder sync = new GPodder(lib);
+        sync.receive(actions);
+        assertEquals(18000, pod.episode(id).resumeMs);
+        assertEquals("0", lib.value("SELECT syncDirty FROM episodes WHERE id=?", id));
+        pod.db.execSQL("UPDATE episodes SET position=90000 WHERE id=?", new Object[] {id});
+        sync.receive(actions);
+        assertEquals(90000, pod.episode(id).resumeMs);
+        assertEquals("1", lib.value("SELECT syncDirty FROM episodes WHERE id=?", id));
+        action.put("timestamp", java.time.Instant.now().plusSeconds(10).toString()).put("position", 120);
+        sync.receive(actions);
+        assertEquals("1", lib.value("SELECT played FROM episodes WHERE id=?", id));
+        assertEquals("0", lib.value("SELECT inbox FROM episodes WHERE id=?", id));
+    }
+
+    @Test
+    public void filesCanResolveBothAudioAndVideo() {
+        for (String type : new String[] {"audio/flac", "video/mp4", "audio/ogg", "video/x-matroska"}) {
+            android.content.Intent view =
+                new android.content.Intent(android.content.Intent.ACTION_VIEW)
+                    .setDataAndType(Uri.parse("content://example.invalid/document/media"), type)
+                    .setPackage(ctx.getPackageName());
+            assertNotNull(type, view.resolveActivity(ctx.getPackageManager()));
+        }
+        android.content.Intent binary =
+            new android.content.Intent(android.content.Intent.ACTION_VIEW).setPackage(ctx.getPackageName());
+        binary.setDataAndType(
+            Uri.parse("content://example.invalid/document/album/disc.mkv"), "application/octet-stream");
+        assertNotNull(binary.resolveActivity(ctx.getPackageManager()));
+        binary.setDataAndType(
+            Uri.parse("content://example.invalid/document/manual.pdf"), "application/octet-stream");
+        assertNull(binary.resolveActivity(ctx.getPackageManager()));
+    }
+
+    @Test
     public void movingPhonesKeepsServerQueueAndSkipsUnmatchedFileIds() throws Exception {
         Track local = new Track();
         local.id = "content://media/external/audio/media/999";
