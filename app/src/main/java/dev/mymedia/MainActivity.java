@@ -29,6 +29,7 @@ public final class MainActivity extends Activity {
     final ExecutorService io = Executors.newSingleThreadExecutor();
     final ExecutorService net = Executors.newSingleThreadExecutor();
     final Handler handler = new Handler(Looper.getMainLooper());
+    Runnable openPlayerTick;
     List<Track> audio = new ArrayList<>(), videos = new ArrayList<>(), remote = new ArrayList<>();
     Map<String, String> saved = new HashMap<>(), jobs = new HashMap<>();
     String page = "Music", source = "All", group = "Albums", detail = "", detailTitle = "", search = "",
@@ -58,6 +59,10 @@ public final class MainActivity extends Activity {
         public void onServiceConnected(ComponentName n, IBinder b) {
             music = ((MusicService.Local) b).service();
             music.player.addListener(listener);
+            if (openPlayerTick != null) {
+                handler.removeCallbacks(openPlayerTick);
+                openPlayerTick.run();
+            }
             mini();
         }
         public void onServiceDisconnected(ComponentName n) {
@@ -73,6 +78,8 @@ public final class MainActivity extends Activity {
         hub = new MediaHub(this);
         if (state != null) {
             hub.filter = state.getString("podcastTab", "Inbox");
+            hub.archived = state.getBoolean("archived");
+            hub.archiveShow = state.getString("archiveShow", "");
             hub.show = state.getString("podcastShow", "");
             videoTab = state.getString("videoTab", "Phone");
             page = state.getString("page", "Music");
@@ -97,6 +104,8 @@ public final class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
         b.putString("podcastTab", hub.filter);
+        b.putBoolean("archived", hub.archived);
+        b.putString("archiveShow", hub.archiveShow);
         b.putString("podcastShow", hub.show);
         b.putString("videoTab", videoTab);
         b.putString("page", page);
@@ -122,6 +131,7 @@ public final class MainActivity extends Activity {
     protected void onStop() {
         started = false;
         unregisterReceiver(changes);
+        if (openPlayerTick != null) handler.removeCallbacks(openPlayerTick);
         if (music != null)
             music.player.removeListener(listener);
         if (bound)
@@ -1160,10 +1170,14 @@ public final class MainActivity extends Activity {
         row.setOnClickListener(v -> playerDialog());
         row.addView(action(
             music.player.getPlayWhenReady() ? "Ⅱ" : "▶", "Play or pause", () -> music.toggle(), false));
-        row.addView(action("›|", "Next song", () -> music.player.seekToNextMediaItem(), false));
+        row.addView(action("›|", music.spoken ? "Next episode" : "Next song", () -> music.player.seekToNextMediaItem(), false));
         mini.addView(row);
     }
     void queueDialog() {
+        if (music != null && music.spoken) {
+            hub.queue(true);
+            return;
+        }
         if (music == null || music.queue.isEmpty()) {
             toast("Your queue is empty.");
             return;
@@ -1204,17 +1218,21 @@ public final class MainActivity extends Activity {
         panel.addView(clock);
         LinearLayout buttons = line();
         panel.addView(buttons);
-        weight(buttons, action("|‹", "Previous song", () -> music.player.seekToPrevious(), false));
+        weight(buttons, action("|‹", music.spoken ? "Previous episode" : "Previous song", () -> music.player.seekToPrevious(), false));
         gap(buttons, 5);
         TextView toggle = action("Play", "Play or pause", () -> music.toggle(), true);
         weight(buttons, toggle);
         gap(buttons, 5);
-        weight(buttons, action("›|", "Next song", () -> music.player.seekToNextMediaItem(), false));
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                                 .setView(panel)
+        weight(buttons, action("›|", music.spoken ? "Next episode" : "Next song", () -> music.player.seekToNextMediaItem(), false));
+        AlertDialog.Builder playerWindow = new AlertDialog.Builder(this).setView(panel)
                                  .setPositiveButton("Queue", (d, w) -> queueDialog())
-                                 .setNegativeButton("Close", null)
-                                 .show();
+                                 .setNegativeButton("Close", null);
+        if (music.spoken) playerWindow.setNeutralButton("Show notes", null);
+        AlertDialog dialog = playerWindow.show();
+        if (music.spoken) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            if (music != null && music.spoken && music.current() != null)
+                EpisodeNotes.show(this, music.current().id);
+        });
         boolean[] dragging = {false};
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int p, boolean user) {}
@@ -1232,13 +1250,14 @@ public final class MainActivity extends Activity {
             public void run() {
                 if (!dialog.isShowing() || music == null || music.current() == null)
                     return;
+                if (!dialog.getWindow().getDecorView().hasWindowFocus()) return;
                 Track t = music.current();
                 if (!displayedId.equals(t.id)) {
                     displayedId = t.id;
                     covers.show(cover, t);
+                    title.setText(t.title);
+                    artist.setText(t.album.isEmpty() ? t.artist : t.artist + "  ·  " + t.album);
                 }
-                title.setText(t.title);
-                artist.setText(t.artist + "  ·  " + t.album);
                 long pos = music.player.getCurrentPosition(), duration = music.player.getDuration();
                 clock.setText(time(pos) + "  /  " + time(duration));
                 if (!dragging[0])
@@ -1247,16 +1266,24 @@ public final class MainActivity extends Activity {
                 handler.postDelayed(this, 400);
             }
         };
+        View decor = dialog.getWindow().getDecorView();
+        android.view.ViewTreeObserver.OnWindowFocusChangeListener focus = focused -> {
+            handler.removeCallbacks(tick);
+            if (focused) tick.run();
+        };
+        decor.getViewTreeObserver().addOnWindowFocusChangeListener(focus);
+        openPlayerTick = tick;
         tick.run();
-        dialog.setOnDismissListener(d -> handler.removeCallbacks(tick));
+        dialog.setOnDismissListener(d -> {
+            handler.removeCallbacks(tick);
+            if (decor.getViewTreeObserver().isAlive())
+                decor.getViewTreeObserver().removeOnWindowFocusChangeListener(focus);
+            if (openPlayerTick == tick) openPlayerTick = null;
+        });
     }
     @Override
     public void onBackPressed() {
-        if (page.equals("Podcasts") && !hub.show.isEmpty()) {
-            hub.show = "";
-            screen();
-            return;
-        }
+        if (page.equals("Podcasts") && hub.back()) return;
         if (!detail.isEmpty() || !search.isEmpty()) {
             detail = "";
             search = "";

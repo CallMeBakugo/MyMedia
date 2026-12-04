@@ -139,6 +139,61 @@ public class PortableLibraryTest {
         assertEquals("0", lib.value("SELECT inbox FROM episodes WHERE id=?", id));
     }
     @Test
+    public void archivedShowsKeepNotesAcrossImportsAndBackup() throws Exception {
+        String url = "https://example.invalid/shows/feed.xml";
+        String feed = pod.subscribe(url, "", "", true);
+        String xml = "<rss xmlns:content='http://purl.org/rss/1.0/modules/content/'><channel>"
+            + "<item><guid>1</guid><link>episode</link><description>Short teaser</description>"
+            + "<content:encoded><![CDATA[<p>Full notes with <a href='map'>the map</a>.</p>]]></content:encoded>"
+            + "<enclosure url='episode.mp3'/></item></channel></rss>";
+        Podcasts.Feed data = Podcasts.parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)), new URL(url));
+        pod.merge(feed, url, data);
+        String id = Podcasts.episodeId(feed, "1", ""), notes = data.entries.get(0).notes;
+        assertTrue(notes.contains("the map"));
+        assertEquals("https://example.invalid/shows/episode", lib.value("SELECT website FROM episodes WHERE id=?", id));
+        pod.db.execSQL("UPDATE episodes SET position=15000 WHERE id=?", new Object[]{id});
+        pod.archive(feed);
+        assertEquals("0", lib.value("SELECT wanted FROM episodes WHERE id=?", id));
+        data.entries.get(0).guid = "2";
+        pod.merge(feed, url, data);
+        assertEquals("1", lib.value("SELECT COUNT(*) FROM episodes WHERE feed=?", feed));
+        File opml = new File(testDir, "shows.opml");
+        try (FileWriter out = new FileWriter(opml)) { out.write("<opml><body><outline xmlUrl='" + url + "'/></body></opml>"); }
+        HistoryImport.opml(pod, Uri.fromFile(opml));
+        assertEquals("2", lib.value("SELECT subscribed FROM feeds WHERE id=?", feed));
+        File copy = new File(testDir, "memory.mmbackup");
+        char[] pass = "example archive".toCharArray();
+        PortableBackup.write(lib, Uri.fromFile(copy), pass);
+        pod.restoreShow(feed);
+        pod.db.delete("episodes", "id=?", new String[]{id});
+        PortableBackup.restore(lib, Uri.fromFile(copy), pass);
+        assertEquals("2", lib.value("SELECT subscribed FROM feeds WHERE id=?", feed));
+        assertEquals(notes, lib.value("SELECT notes FROM episodes WHERE id=?", id));
+        assertEquals(15000, pod.episode(id).resumeMs);
+        pod.restoreShow(feed);
+        pod.merge(feed, url, data);
+        assertEquals("1", lib.value("SELECT wanted FROM episodes WHERE id=?", Podcasts.episodeId(feed, "2", "")));
+        assertEquals("0", lib.value("SELECT inbox FROM episodes WHERE id=?", id));
+    }
+
+    @Test
+    public void atomXhtmlNotesAndLinksRemainReadable() throws Exception {
+        String url = "https://example.invalid/feed";
+        String xml = "<feed xmlns='http://www.w3.org/2005/Atom'><entry><title>One</title>"
+            + "<content type='xhtml'><div xmlns='http://www.w3.org/1999/xhtml'><p>R&amp;D "
+            + "<a href='/ref'>reference</a></p></div></content><summary>Teaser</summary>"
+            + "<link rel='enclosure' href='/episode.mp3'/><link rel='alternate' href='/ep/1'/></entry></feed>";
+        Podcasts.Entry ep = Podcasts.parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)), new URL(url)).entries.get(0);
+        assertEquals("https://example.invalid/ep/1", ep.website);
+        android.text.SpannableStringBuilder body = EpisodeNotes.format(null, ep.notes, ep.website);
+        assertEquals("R&D reference", body.toString().trim());
+        assertEquals(1, body.getSpans(0, body.length(), android.text.style.ClickableSpan.class).length);
+        body = EpisodeNotes.format(null, "<a href='intent:other'>Ignore</a> https://example.org", ep.website);
+        assertEquals(1, body.getSpans(0, body.length(), android.text.style.ClickableSpan.class).length);
+        assertEquals("https://example.invalid/ref", EpisodeNotes.webUrl(ep.website, "/ref"));
+    }
+
+    @Test
     public void movingPhonesKeepsServerQueueAndSkipsUnmatchedFileIds() throws Exception {
         Track local = new Track();
         local.id = "content://media/external/audio/media/999";
@@ -179,18 +234,20 @@ public class PortableLibraryTest {
         try {
             try (SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(antenna, null)) {
                 db.execSQL("CREATE TABLE Feeds(id,title,download_url,username,password)");
-                db.execSQL("CREATE TABLE FeedItems(id,feed,item_identifier,title,pubDate,read)");
+                db.execSQL("CREATE TABLE FeedItems(id,feed,item_identifier,title,pubDate,read,description,link)");
                 db.execSQL("CREATE TABLE "
                     + "FeedMedia(feeditem,download_url,position,played_duration,last_played_time)");
                 db.execSQL("INSERT INTO Feeds VALUES(1,'Private demo',?,'member','synthetic')",
                     new Object[] {feedUrl});
-                db.execSQL("INSERT INTO FeedItems VALUES(1,1,'ep','Episode',0,0)");
+                db.execSQL("INSERT INTO FeedItems VALUES(1,1,'ep','Episode',0,0,'Saved notes','https://example.invalid/ep')");
                 db.execSQL("INSERT INTO FeedMedia "
                     + "VALUES(1,'https://example.invalid/episode',123456,1800000000,1782864000000)");
             }
             HistoryImport.antenna(pod, Uri.fromFile(antenna));
             HistoryImport.antenna(pod, Uri.fromFile(antenna));
             assertEquals("1800000000", lib.value("SELECT ms FROM imported_time WHERE item=?", id));
+            assertEquals("Saved notes", lib.value("SELECT notes FROM episodes WHERE id=?", id));
+            assertEquals("https://example.invalid/ep", lib.value("SELECT website FROM episodes WHERE id=?", id));
             assertEquals("2026-07", lib.value("SELECT month FROM imported_time WHERE item=?", id));
             assertEquals(123456, pod.episode(id).resumeMs);
             pod.db.execSQL("INSERT INTO listening VALUES('2026-11-29','Music',?,'Recorded song',60000)",

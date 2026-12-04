@@ -14,7 +14,8 @@ final class MediaHub {
     final MainActivity a;
     final Library lib;
     final Podcasts pod;
-    String filter = "Inbox", show = "";
+    String filter = "Inbox", show = "", archiveShow = "";
+    boolean archived;
     static final int OPML = 51, DATABASE = 52, BACKUP = 53, RESTORE = 54;
     MediaHub(MainActivity a) {
         this.a = a;
@@ -27,39 +28,58 @@ final class MediaHub {
     void podcasts() {
         if (!show.isEmpty() && !"1".equals(lib.value("SELECT subscribed FROM feeds WHERE id=?", show)))
             show = "";
-        a.sectionTabs(new String[]{"Inbox", "Shows", "Downloads"}, filter, "", name -> {
+        if (archived && !archiveShow.isEmpty()
+            && !String.valueOf(Podcasts.ARCHIVED).equals(lib.value("SELECT subscribed FROM feeds WHERE id=?", archiveShow)))
+            archiveShow = "";
+        String selected = archived ? archiveShow : show;
+        if (!archived) a.sectionTabs(new String[]{"Inbox", "Shows", "Downloads"}, filter, "", name -> {
             filter = name;
             show = "";
             a.screen();
         });
-        if (!show.isEmpty()) {
-            String feed = show;
+        if (archived || !selected.isEmpty()) {
+            String feed = selected;
             LinearLayout row = a.line();
             a.body.addView(row);
-            a.headerAction(row, R.drawable.nav_back, "Back to shows", () -> {
-                show = "";
-                a.screen();
-            });
-            TextView title = a.label(lib.value("SELECT title FROM feeds WHERE id=?", feed), 20, a.INK, true);
+            a.headerAction(row, R.drawable.nav_back, archived ? (feed.isEmpty() ? "Back to podcasts" : "Back to archived shows")
+                : "Back to shows", this::back);
+            TextView title = a.label(feed.isEmpty() ? "Archived" : lib.value("SELECT title FROM feeds WHERE id=?", feed), 20, a.INK, true);
             title.setMaxLines(2);
             title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             a.weight(row, title);
-            LinearLayout controls = a.line();
-            a.body.addView(controls);
-            button(controls, "Show settings", () -> options(feed));
-            a.gap(controls, 8);
-            button(controls, "Unsubscribe", () -> unsubscribe(feed));
+            if (!feed.isEmpty()) {
+                LinearLayout controls = a.line();
+                a.body.addView(controls);
+                if (archived) button(controls, "Restore to Shows", () -> {
+                    pod.restoreShow(feed);
+                    archiveShow = "";
+                    PodcastJobs.schedule(lib);
+                    a.screen();
+                    a.toast("Restored to Shows.");
+                });
+                else {
+                    button(controls, "Show settings", () -> options(feed));
+                    a.gap(controls, 8);
+                    button(controls, "Unsubscribe", () -> unsubscribe(feed));
+                }
+            }
         }
-        boolean feeds = filter.equals("Shows") && show.isEmpty();
+        boolean feeds = (archived || filter.equals("Shows")) && selected.isEmpty();
         List<String> ids = new ArrayList<>(), titles = new ArrayList<>(), details = new ArrayList<>();
         Set<String> copies = feeds ? Collections.emptySet() : pod.copies();
         if (feeds) {
             try (Cursor c = pod.db.rawQuery(
-                     "SELECT id,title,automatic,checked,error FROM feeds WHERE subscribed=1 ORDER BY title COLLATE NOCASE",
+                     archived ? "SELECT id,title,(SELECT COUNT(*) FROM episodes WHERE feed=feeds.id) FROM feeds "
+                         + "WHERE subscribed=2 ORDER BY title COLLATE NOCASE"
+                         : "SELECT id,title,automatic,checked,error FROM feeds WHERE subscribed=1 ORDER BY title COLLATE NOCASE",
                      null)) {
                 while (c.moveToNext()) {
                     ids.add(c.getString(0));
                     titles.add(c.getString(1));
+                    if (archived) {
+                        details.add(quantity(c.getInt(2), "episode", "episodes"));
+                        continue;
+                    }
                     long stamp = c.getLong(3);
                     details.add((c.getInt(2) > 0 ? "Automatic downloads" : "Inbox only") + " · "
                         + (!c.getString(4).isEmpty() ? c.getString(4)
@@ -69,16 +89,16 @@ final class MediaHub {
                 }
             }
         } else {
-            String clause = !show.isEmpty() ? "WHERE feed=?" : filter.equals("Inbox") ? "WHERE inbox=1 AND f.subscribed=1" : "";
+            String clause = !selected.isEmpty() ? "WHERE feed=?" : filter.equals("Inbox") ? "WHERE inbox=1 AND f.subscribed=1" : "";
             try (
                 Cursor c = pod.db.rawQuery("SELECT e.id,e.title,f.title,e.played,e.position,e.wanted,e.error "
                                            + "FROM episodes e JOIN feeds f ON f.id=e.feed "
                         + clause + " ORDER BY published DESC,e.rowid ASC",
-                    show.isEmpty() ? null : new String[] {show})) {
+                    selected.isEmpty() ? null : new String[] {selected})) {
                 while (c.moveToNext()) {
                     String id = c.getString(0);
                     boolean downloaded = copies.contains(id);
-                    if (filter.equals("Downloads") && !downloaded && c.getInt(5) == 0
+                    if (!archived && filter.equals("Downloads") && !downloaded && c.getInt(5) == 0
                         && c.getString(6).isEmpty())
                         continue;
                     ids.add(id);
@@ -97,7 +117,8 @@ final class MediaHub {
         }
         if (ids.isEmpty()) {
             a.gap(a.body, 16);
-            a.body.addView(a.label(feeds     ? "Add a feed or import your subscriptions."
+            a.body.addView(a.label(feeds && archived ? "No archived shows yet."
+                    : feeds ? "Add a feed or import your subscriptions."
                     : filter.equals("Inbox") ? "Your inbox is clear."
                                              : "No episodes here yet.",
                 16, a.MUTED, false));
@@ -124,22 +145,36 @@ final class MediaHub {
             });
             list.setOnItemClickListener((p, v, i, l) -> {
                 if (feeds) {
-                    show = ids.get(i);
+                    if (archived) archiveShow = ids.get(i);
+                    else show = ids.get(i);
                     a.screen();
                 } else
                     episode(ids.get(i));
             });
         }
     }
+    boolean back() {
+        if (archived && !archiveShow.isEmpty()) archiveShow = "";
+        else if (archived) archived = false;
+        else if (!show.isEmpty()) show = "";
+        else return false;
+        a.screen();
+        return true;
+    }
     void menu() {
-        String[] choices = {"Refresh now", "Podcast queue", "Clear inbox", "Import OPML", "Import database",
-            "Ready for travel"};
+        String[] choices = {"Podcast queue", "Archived", "Refresh now", "Clear inbox", "Ready for travel",
+            "Import OPML", "Import database"};
         new AlertDialog.Builder(a)
             .setTitle("Podcast actions")
             .setItems(choices, (dialog, index) -> {
                 switch (choices[index]) {
                     case "Refresh now" -> refresh();
                     case "Podcast queue" -> queue(true);
+                    case "Archived" -> {
+                        archived = true;
+                        archiveShow = "";
+                        a.screen();
+                    }
                     case "Clear inbox" -> clearInbox();
                     case "Import OPML" -> pick(OPML);
                     case "Import database" -> pick(DATABASE);
@@ -266,8 +301,20 @@ final class MediaHub {
         new AlertDialog.Builder(a)
             .setTitle("Subscription")
             .setItems(new String[] {automatic ? "Switch to inbox only" : "Auto-download new episodes",
-                          "Feed access", "Refresh now"},
+                          "Feed access", "Refresh now", "Archive show"},
                 (d, w) -> {
+                    if (w == 3) {
+                        new AlertDialog.Builder(a).setTitle("Archive this show?")
+                            .setMessage("Move this show to Archived and stop checking for new episodes. You can still browse its episodes and restore it anytime.")
+                            .setNegativeButton("Cancel", null).setPositiveButton("Archive", (dialog, which) -> {
+                                pod.archive(feed);
+                                show = "";
+                                PodcastJobs.schedule(lib);
+                                a.screen();
+                                a.toast("Show archived.");
+                            }).show();
+                        return;
+                    }
                     if (w == 1) {
                         credentials(feed);
                         return;
@@ -289,28 +336,28 @@ final class MediaHub {
     void queue(boolean spoken) {
         if (a.music == null)
             return;
-        List<Track> q = spoken == a.music.spoken ? a.music.queue : a.music.stored(spoken);
+        if (spoken) {
+            new PodcastQueue(a).show();
+            return;
+        }
+        List<Track> q = a.music.spoken ? a.music.stored(false) : a.music.queue;
         if (q.isEmpty()) {
-            a.toast(spoken ? "Podcast queue is empty." : "Music queue is empty.");
+            a.toast("Music queue is empty.");
             return;
         }
         String[] titles = q.stream().map(t -> t.title).toArray(String[] ::new);
         new AlertDialog.Builder(a)
-            .setTitle(spoken ? "Podcast queue" : "Music queue")
+            .setTitle("Music queue")
             .setItems(titles,
                 (d, i) -> {
                     if (a.music == null)
                         return;
                     a.startService(new Intent(a, MusicService.class));
-                    a.music.switchQueue(spoken);
-                    if (spoken)
-                        a.music.playEpisode(q.get(i));
-                    else {
-                        if (i != a.music.player.getCurrentMediaItemIndex())
-                            a.music.player.seekTo(i, 0);
-                        a.music.player.prepare();
-                        a.music.player.play();
-                    }
+                    a.music.switchQueue(false);
+                    if (i != a.music.player.getCurrentMediaItemIndex())
+                        a.music.player.seekTo(i, 0);
+                    a.music.player.prepare();
+                    a.music.player.play();
                 })
             .setNegativeButton("Close", null)
             .show();
@@ -324,6 +371,7 @@ final class MediaHub {
             choices.add("Play now");
             choices.add("Add to podcast queue");
         }
+        choices.add("Show notes");
         String pending = lib.value("SELECT wanted FROM episodes WHERE id=?", id);
         if (ready)
             choices.add("Remove download");
@@ -340,6 +388,9 @@ final class MediaHub {
             .setItems(choices.toArray(new String[0]),
                 (d, i) -> {
                     switch (choices.get(i)) {
+                        case "Show notes":
+                            EpisodeNotes.show(a, id);
+                            return;
                         case "Play now":
                             if (a.music != null) {
                                 a.startService(new Intent(a, MusicService.class));

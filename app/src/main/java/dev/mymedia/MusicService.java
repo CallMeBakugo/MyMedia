@@ -234,15 +234,41 @@ public final class MusicService extends MediaSessionService {
         return new MediaItem.Builder().setMediaId(t.id).setUri(uri).setMediaMetadata(md).build();
     }
     private void persistQueue() {
+        lib.prefs.edit().putString(slot("queue"), encodeQueue(queue)).apply();
+    }
+    private static String encodeQueue(List<Track> tracks) {
         JSONArray saved = new JSONArray();
-        for (Track track : queue) {
+        for (Track track : tracks) {
             try {
                 saved.put(track.json());
             } catch (JSONException invalid) {
                 throw new IllegalStateException(invalid);
             }
         }
-        lib.prefs.edit().putString(slot("queue"), saved.toString()).apply();
+        return saved.toString();
+    }
+    private static int indexOf(List<Track> tracks, String id) {
+        for (int i = 0; i < tracks.size(); i++)
+            if (tracks.get(i).id.equals(id)) return i;
+        return -1;
+    }
+    // Resolve both IDs at drop time in case an episode finished while dragging.
+    void moveEpisode(String id, String neighbor, boolean after) {
+        List<Track> tracks = spoken ? queue : stored(true);
+        int from = indexOf(tracks, id), to = indexOf(tracks, neighbor);
+        if (from < 0 || to < 0 || from == to) return;
+        if (from < to) to--;
+        if (after) to++;
+        if (from == to) return;
+
+        int currentIndex = spoken ? player.getCurrentMediaItemIndex() : lib.prefs.getInt("pod.current", 0);
+        Track selected = tracks.get(Math.max(0, Math.min(currentIndex, tracks.size() - 1)));
+        tracks.add(to, tracks.remove(from));
+        if (spoken) player.moveMediaItem(from, to);
+        SharedPreferences.Editor change = lib.prefs.edit().putString("pod.queue", encodeQueue(tracks))
+            .putInt("pod.current", tracks.indexOf(selected));
+        if (spoken) change.putLong("pod.position", player.getCurrentPosition());
+        change.apply();
     }
     void enqueue(Track t, boolean next) {
         boolean podcast = t.id.startsWith("pod:");
@@ -253,13 +279,7 @@ public final class MusicService extends MediaSessionService {
             String prefix = podcast ? "pod." : "";
             int idx = Math.min(other.size(), Math.max(0, lib.prefs.getInt(prefix + "current", 0) + 1));
             other.add(next ? idx : other.size(), t);
-            JSONArray json = new JSONArray();
-            try {
-                for (Track entry : other) json.put(entry.json());
-            } catch (JSONException ex) {
-                throw new IllegalStateException(ex);
-            }
-            lib.prefs.edit().putString(prefix + "queue", json.toString()).apply();
+            lib.prefs.edit().putString(prefix + "queue", encodeQueue(other)).apply();
             return;
         }
         if (podcast && queue.stream().anyMatch(x -> x.id.equals(t.id)))

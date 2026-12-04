@@ -27,7 +27,7 @@ final class HistoryImport {
                     if (pod.lib.value("SELECT id FROM feeds WHERE url=?", url).isEmpty())
                         pod.subscribe(url, "", "", false);
                     else
-                        pod.db.execSQL("UPDATE feeds SET subscribed=1 WHERE url=?", new Object[]{url});
+                        pod.db.execSQL("UPDATE feeds SET subscribed=1 WHERE url=? AND subscribed=0", new Object[]{url});
                 pod.db.setTransactionSuccessful();
             } finally {
                 pod.db.endTransaction();
@@ -65,10 +65,17 @@ final class HistoryImport {
                                 new Object[] {id, url, text(c, 1), text(c, 3), text(c, 4)});
                         }
                     }
+                    List<String> columns;
+                    try (Cursor schema = source.rawQuery("SELECT * FROM FeedItems LIMIT 0", null)) {
+                        columns = Arrays.asList(schema.getColumnNames());
+                    }
+                    String notes = columns.contains("description") ? "substr(i.description,1,65536)" : "''";
+                    String website = columns.contains("link") ? "i.link" : "''";
                     try (Cursor c = source.rawQuery(
                              "SELECT "
                              + "i.feed,i.item_identifier,i.title,i.pubDate,i.read,m.download_url,m.position,"
-                             + "m.played_duration,m.last_played_time,i.id FROM FeedItems i JOIN FeedMedia m "
+                             + "m.played_duration,m.last_played_time,i.id," + notes + "," + website
+                             + " FROM FeedItems i JOIN FeedMedia m "
                              + "ON m.feeditem=i.id ORDER BY i.pubDate DESC",
                              null)) {
                         Map<String, Integer> seen = new HashMap<>();
@@ -87,9 +94,11 @@ final class HistoryImport {
                                 // A user may already have imported the subscription through OPML.
                                 pod.db.execSQL("UPDATE episodes SET played=MAX(played,?),inbox=CASE WHEN ?>0 "
                                                + "THEN 0 ELSE inbox END,"
+                                        + "notes=CASE WHEN notes='' THEN ? ELSE notes END,"
+                                        + "website=CASE WHEN website='' THEN ? ELSE website END,"
                                         + "position=CASE WHEN played=0 AND position=0 THEN ? ELSE position "
                                           + "END WHERE id=?",
-                                    new Object[] {played, played, c.getLong(6), key});
+                                    new Object[] {played, played, text(c, 10), EpisodeNotes.webUrl("", text(c, 11)), c.getLong(6), key});
                                 episodes++;
                             }
                             long time = c.getLong(7), stamp = c.getLong(8);
@@ -106,9 +115,11 @@ final class HistoryImport {
                             imported += time;
                         }
                     }
+                    pod.db.execSQL("UPDATE episodes SET inbox=0 WHERE inbox=1 AND feed IN "
+                        + "(SELECT id FROM feeds WHERE subscribed=2)");
                     for (String feed : feeds.values())
                         pod.db.execSQL(
-                            "UPDATE feeds SET subscribed=1,checked=MAX(checked,1) WHERE id=?", new Object[] {feed});
+                            "UPDATE feeds SET subscribed=1,checked=MAX(checked,1) WHERE id=? AND subscribed<>2", new Object[] {feed});
                     pod.db.setTransactionSuccessful();
                 } finally {
                     pod.db.endTransaction();

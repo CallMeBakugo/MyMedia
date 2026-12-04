@@ -52,6 +52,12 @@ Open **Podcasts → +** to subscribe to an HTTPS RSS or Atom audio feed. For Pat
 
 A subscription initially puts its three newest episodes in **Inbox**. Earlier episodes are available under **Shows**. A show can use inbox-only delivery or automatically download new inbox episodes on an unmetered connection, keeping up to three copies for that show. Manual downloads may use the current network. Episodes open their downloaded copy first. Finishing an episode marks it played and removes its file. Removing a download manually preserves progress. Podcast downloads live in MyMedia’s private storage. Music and podcasts have independent queues. Open the relevant queue from the Music actions or Podcasts menu to switch back.
 
+Open **Shows → select a show → Show settings → Archive show** to move a finished podcast out of Shows and stop updates. Browse it under **Podcasts → ⋯ → Archived**. You can read its episodes, keep your downloads and history, or choose **Restore to Shows** to resume updates with its previous settings.
+
+Open **Podcasts → ⋯ → Podcast queue**, or **Queue** in the podcast player. Drag an episode by its handle to change the playback order. Tap an episode title to play it.
+
+Tap **Show notes** in the podcast player or in any episode’s menu. Notes are saved when the feed refreshes and can be read offline. Links and **Episode website** open in your preferred app.
+
 **Settings → Ready for travel** checks accessible local music and video, Jellyfin copies and their selected subtitle files, and downloaded podcast episodes. It lists incomplete jobs and missing copies. The check works in airplane mode.
 
 Use **Podcasts → ⋯ → Clear inbox** to dismiss all current inbox entries. To stop following a show, open **Podcasts → Shows**, select it, and tap **Unsubscribe**. Existing files, queue entries and listening history remain available. Add the feed again to resume updates.

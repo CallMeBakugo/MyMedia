@@ -75,11 +75,23 @@ final class Podcasts {
     void clearInbox() {
         db.execSQL("UPDATE episodes SET inbox=0 WHERE inbox=1");
     }
+    // feeds.subscribed is 1 for followed, 0 for unsubscribed and 2 for archived.
+    static final int ARCHIVED = 2;
     void unsubscribe(String feed) {
+        stopFollowing(feed, 0);
+    }
+    void archive(String feed) {
+        stopFollowing(feed, ARCHIVED);
+    }
+    void restoreShow(String feed) {
+        db.execSQL("UPDATE feeds SET subscribed=1 WHERE id=? AND subscribed=?", new Object[]{feed, ARCHIVED});
+    }
+    private void stopFollowing(String feed, int state) {
         synchronized (Podcasts.class) {
             db.beginTransaction();
             try {
-                db.execSQL("UPDATE feeds SET subscribed=0,automatic=0,error='' WHERE id=?", new Object[]{feed});
+                db.execSQL("UPDATE feeds SET subscribed=?,automatic=CASE WHEN ?=0 THEN 0 ELSE automatic END,"
+                    + "error='' WHERE id=?", new Object[]{state, state, feed});
                 db.execSQL("UPDATE episodes SET inbox=0,error=CASE WHEN wanted=1 THEN '' ELSE error END,"
                     + "wanted=CASE WHEN wanted=1 THEN 0 ELSE wanted END WHERE feed=?", new Object[]{feed});
                 db.setTransactionSuccessful();
@@ -135,7 +147,8 @@ final class Podcasts {
         throw new IOException("Too many redirects.");
     }
     static final class Entry {
-        String title = "", url = "", guid = "";
+        String title = "", url = "", guid = "", notes = "", website = "";
+        int notesRank;
         long date;
     }
     static final class Feed {
@@ -192,7 +205,20 @@ final class Podcasts {
                 else
                     e.title = title;
             } else if (e != null && p.getDepth() == entryDepth + 1) {
-                if ("guid".equals(name) || "id".equals(name))
+                int rank = EpisodeNotes.rank(name, p.getNamespace());
+                if (rank > 0) {
+                    String notes = EpisodeNotes.read(p);
+                    if (!notes.isEmpty() && rank > e.notesRank) {
+                        e.notes = notes;
+                        e.notesRank = rank;
+                    }
+                } else if ("link".equals(name) && p.getAttributeValue(null, "rel") == null
+                    && p.getAttributeValue(null, "href") == null) {
+                    e.website = EpisodeNotes.webUrl(base.toString(), p.nextText());
+                } else if ("link".equals(name) && (p.getAttributeValue(null, "rel") == null
+                    || "alternate".equals(p.getAttributeValue(null, "rel")))) {
+                    e.website = EpisodeNotes.webUrl(base.toString(), p.getAttributeValue(null, "href"));
+                } else if ("guid".equals(name) || "id".equals(name))
                     e.guid = p.nextText().trim();
                 else if ("pubDate".equals(name) || "published".equals(name)
                     || ("updated".equals(name) && e.date == 0))
@@ -253,8 +279,9 @@ final class Podcasts {
                 db.execSQL("INSERT OR IGNORE INTO episodes(id,feed,title,url,published,inbox,wanted) "
                         + "VALUES(?,?,?,?,?,?,?)",
                     new Object[] {key, id, e.title, e.url, e.date, inbox, auto ? inbox : 0});
-                db.execSQL("UPDATE episodes SET title=?,url=?,published=? WHERE id=?",
-                    new Object[] {e.title, e.url, e.date, key});
+                db.execSQL("UPDATE episodes SET title=?,url=?,published=?,notes=COALESCE(NULLIF(?,''),notes),"
+                    + "website=COALESCE(NULLIF(?,''),website) WHERE id=?",
+                    new Object[] {e.title, e.url, e.date, e.notes, e.website, key});
                 count++;
             }
             db.execSQL("UPDATE feeds SET title=?,checked=?,error='' WHERE id=?",

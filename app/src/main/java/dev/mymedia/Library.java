@@ -20,7 +20,7 @@ final class Library extends SQLiteOpenHelper {
         return instance;
     }
     Library(Context c) {
-        super(c, "library.db", null, 4);
+        super(c, "library.db", null, 5);
         context = c;
         prefs = c.getSharedPreferences("library", 0);
     }
@@ -30,7 +30,7 @@ final class Library extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE copies(id TEXT PRIMARY KEY, uri TEXT NOT NULL)");
         db.execSQL("CREATE TABLE jobs(id TEXT PRIMARY KEY, tree TEXT NOT NULL, partial TEXT DEFAULT '', "
             + "error TEXT DEFAULT '')");
-        onUpgrade(db, 1, 4);
+        onUpgrade(db, 1, 5);
     }
     public void onUpgrade(SQLiteDatabase db, int old, int next) {
         if (old < 3) {
@@ -39,6 +39,10 @@ final class Library extends SQLiteOpenHelper {
         }
         if (old < 4)
             db.execSQL("ALTER TABLE feeds ADD COLUMN subscribed INTEGER NOT NULL DEFAULT 1");
+        if (old < 5) {
+            db.execSQL("ALTER TABLE episodes ADD COLUMN notes TEXT NOT NULL DEFAULT ''");
+            db.execSQL("ALTER TABLE episodes ADD COLUMN website TEXT NOT NULL DEFAULT ''");
+        }
         if (old < 2) {
             db.execSQL("ALTER TABLE tracks ADD COLUMN video INTEGER NOT NULL DEFAULT 0");
             db.execSQL("ALTER TABLE jobs ADD COLUMN captions TEXT NOT NULL DEFAULT '[]'");

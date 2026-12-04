@@ -17,7 +17,7 @@ final class PortableBackup {
     static final byte[] MAGIC = {'M', 'y', 'M', 'e', 'd', 'i', 'a', 1};
     static final String[] TABLES = {"feeds", "episodes", "listening", "imported_time", "watch", "tracks"};
     static final String[] COLUMNS = {"id,url,title,automatic,checked,login,password,subscribed",
-        "id,feed,title,url,published,inbox,played,position", "day,kind,item,title,ms", "item,month,title,ms",
+        "id,feed,title,url,published,inbox,played,position,notes,website", "day,kind,item,title,ms", "item,month,title,ms",
         "id,scope,position,played,stamp,dirty", "id,scope,data,video"};
     static Cipher cipher(char[] pass, byte[] salt, byte[] nonce, int mode) throws Exception {
         PBEKeySpec spec = new PBEKeySpec(pass, salt, 210000, 256);
@@ -228,9 +228,13 @@ final class PortableBackup {
                             + ") DO ";
                         sql += switch (name) {
                             case "listening", "imported_time" -> "UPDATE SET ms=MAX(ms,excluded.ms)";
+                            case "feeds" -> "UPDATE SET subscribed=2,automatic=excluded.automatic,error='' "
+                                + "WHERE excluded.subscribed=2";
                             case "episodes" ->
                                 "UPDATE SET "
                                     + "played=MAX(played,excluded.played),inbox=MIN(inbox,excluded.inbox),"
+                                    + "notes=CASE WHEN notes='' THEN excluded.notes ELSE notes END,"
+                                    + "website=CASE WHEN website='' THEN excluded.website ELSE website END,"
                                     + "position=CASE WHEN MAX(played,excluded.played)=1 THEN 0 WHEN "
                                       + "position>0 "
                                     + "THEN position ELSE excluded.position END";
@@ -250,6 +254,10 @@ final class PortableBackup {
                                     row[i] = 1; // The first portable backup format predates unsubscribe.
                                     continue;
                                 }
+                                if (name.equals("episodes") && i >= 8 && !r.hasNext()) {
+                                    row[i] = ""; // Older backups predate episode notes.
+                                    continue;
+                                }
                                 if (r.peek() == JsonToken.NULL)
                                     r.nextNull();
                                 else
@@ -263,6 +271,9 @@ final class PortableBackup {
                     r.endObject();
                     if (found.size() != TABLES.length + 2 || settings == null || video == null)
                         throw new IOException("Incomplete backup.");
+                    db.execSQL("UPDATE episodes SET inbox=0,wanted=CASE WHEN wanted=1 THEN 0 ELSE wanted END,"
+                        + "error=CASE WHEN wanted=1 THEN '' ELSE error END WHERE feed IN "
+                        + "(SELECT id FROM feeds WHERE subscribed=2)");
                     String version = mediaStoreVersion(lib);
                     if (version.isEmpty() || !version.equals(settings.optString("mediaStoreVersion"))) {
                         relinkLocalQueue(lib, settings);
