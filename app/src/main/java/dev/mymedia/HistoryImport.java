@@ -71,10 +71,14 @@ final class HistoryImport {
                     }
                     String notes = columns.contains("description") ? "substr(i.description,1,65536)" : "''";
                     String website = columns.contains("link") ? "i.link" : "''";
+                    String duration;
+                    try (Cursor schema = source.rawQuery("SELECT * FROM FeedMedia LIMIT 0", null)) {
+                        duration = schema.getColumnIndex("duration") >= 0 ? "m.duration" : "0";
+                    }
                     try (Cursor c = source.rawQuery(
                              "SELECT "
                              + "i.feed,i.item_identifier,i.title,i.pubDate,i.read,m.download_url,m.position,"
-                             + "m.played_duration,m.last_played_time,i.id," + notes + "," + website
+                             + "m.played_duration,m.last_played_time,i.id," + notes + "," + website + "," + duration
                              + " FROM FeedItems i JOIN FeedMedia m "
                              + "ON m.feeditem=i.id ORDER BY i.pubDate DESC",
                              null)) {
@@ -92,13 +96,16 @@ final class HistoryImport {
                                     new Object[] {key, feed, text(c, 2), url, c.getLong(3),
                                         rank <= 3 && played == 0 ? 1 : 0, played, c.getLong(6)});
                                 // A user may already have imported the subscription through OPML.
+                                long seconds = c.getLong(12) / 1000;
                                 pod.db.execSQL("UPDATE episodes SET played=MAX(played,?),inbox=CASE WHEN ?>0 "
                                                + "THEN 0 ELSE inbox END,"
+                                        + "total=CASE WHEN total<=1 AND ?>0 THEN ? ELSE total END,"
                                         + "notes=CASE WHEN notes='' THEN ? ELSE notes END,"
                                         + "website=CASE WHEN website='' THEN ? ELSE website END,"
                                         + "position=CASE WHEN played=0 AND position=0 THEN ? ELSE position "
                                           + "END WHERE id=?",
-                                    new Object[] {played, played, text(c, 10), EpisodeNotes.webUrl("", text(c, 11)), c.getLong(6), key});
+                                    new Object[] {played, played, seconds, seconds, text(c, 10),
+                                        EpisodeNotes.webUrl("", text(c, 11)), c.getLong(6), key});
                                 episodes++;
                             }
                             long time = c.getLong(7), stamp = c.getLong(8);

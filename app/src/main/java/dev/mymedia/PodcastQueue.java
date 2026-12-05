@@ -242,7 +242,8 @@ final class PodcastQueue {
             row.track = t;
             row.title.setText(t.title);
             boolean current = music.spoken && music.current() != null && t.id.equals(music.current().id);
-            row.subtitle.setText((current ? (music.player.isPlaying() ? "Playing · " : "Current · ") : "") + t.artist);
+            String detail = MediaHub.episodeSubtitle(t.artist, music.pods.durationSeconds(t.id));
+            row.subtitle.setText((current ? (music.player.isPlaying() ? "Playing · " : "Current · ") : "") + detail);
             row.subtitle.setTextColor(current ? a.MINT : a.MUTED);
             row.handle.setVisibility(rows.size() > 1 ? View.VISIBLE : View.INVISIBLE);
             row.handle.setContentDescription("Reorder " + t.title);

@@ -244,10 +244,13 @@ final class GPodder {
                 if (id.equals(MusicService.playingPodcast))
                     continue;
                 boolean finished = total > 0 && pos >= total;
+                // A play action with position=total=1 may only mean "marked played".
+                long reportedDuration = (finished && total == 1) || total > Integer.MAX_VALUE ? 0 : total;
                 pod.db.execSQL(
                     "UPDATE episodes SET position=?,played=?,inbox=CASE WHEN ?=1 THEN 0 ELSE inbox END,"
                         + "total=MAX(total,?) WHERE id=?",
-                    new Object[] {finished ? 0 : pos * 1000, finished ? 1 : 0, finished ? 1 : 0, total, id});
+                    new Object[] {finished ? 0 : pos * 1000, finished ? 1 : 0, finished ? 1 : 0,
+                        reportedDuration, id});
                 pod.db.execSQL(
                     "UPDATE episodes SET syncDirty=0,syncStamp=? WHERE id=?", new Object[] {time, id});
             }

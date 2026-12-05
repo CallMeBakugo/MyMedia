@@ -22,6 +22,10 @@ final class MediaHub {
         lib = a.lib;
         pod = new Podcasts(lib);
     }
+    static String episodeSubtitle(String show, long seconds) {
+        String duration = seconds > 0 ? MainActivity.time(seconds * 1000) : "Duration unknown";
+        return duration + " · " + show;
+    }
     void button(LinearLayout row, String title, Runnable run) {
         row.addView(a.action(title, title, run, false));
     }
@@ -39,7 +43,12 @@ final class MediaHub {
             progress.setProgress(p.done());
         }
     }
+    boolean checkedDownloadDurations;
     void podcasts() {
+        if (!checkedDownloadDurations) {
+            checkedDownloadDurations = true;
+            a.io.execute(pod::fillDownloadDurations);
+        }
         refreshPanel = a.col();
         refreshText = a.label("", 14, a.MINT, false);
         progress = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
@@ -134,7 +143,8 @@ final class MediaHub {
         } else {
             String clause = !selected.isEmpty() ? "WHERE feed=?" : filter.equals("Inbox") ? "WHERE inbox=1 AND f.subscribed=1" : "";
             try (
-                Cursor c = pod.db.rawQuery("SELECT e.id,e.title,f.title,e.played,e.position,e.wanted,e.error "
+                Cursor c = pod.db.rawQuery("SELECT e.id,e.title,f.title,e.played,e.position,e.wanted,e.error,"
+                                           + Podcasts.DISPLAY_DURATION + " "
                                            + "FROM episodes e JOIN feeds f ON f.id=e.feed "
                         + clause + " ORDER BY published DESC,e.rowid ASC",
                     selected.isEmpty() ? null : new String[] {selected})) {
@@ -150,7 +160,7 @@ final class MediaHub {
                         : downloaded                         ? "On phone"
                         : c.getInt(5) > 0                    ? "Queued"
                                                              : "";
-                    details.add(c.getString(2) + " · "
+                    details.add(episodeSubtitle(c.getString(2), c.getLong(7)) + " · "
                         + (c.getInt(3) > 0         ? "Played"
                                 : c.getLong(4) > 0 ? "Resume " + MainActivity.time(c.getLong(4))
                                                    : "Unplayed")

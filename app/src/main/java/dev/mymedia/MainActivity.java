@@ -1308,7 +1308,10 @@ public final class MainActivity extends Activity {
         });
     }
     static String time(long ms) {
-        return String.format(Locale.ROOT, "%d:%02d", Math.max(0, ms) / 60000, Math.max(0, ms) / 1000 % 60);
+        long sec = Math.max(0, ms) / 1000;
+        if (sec >= 3600)
+            return String.format(Locale.ROOT, "%d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60);
+        return String.format(Locale.ROOT, "%d:%02d", sec / 60, sec % 60);
     }
     VideoService observedVideo;
     final Player.Listener videoUpdates = new Player.Listener() {
@@ -1356,7 +1359,7 @@ public final class MainActivity extends Activity {
                 mini();
             }, false));
             mini.addView(row);
-            mini.addView(new PlaybackScrubber(this, video.player), -1, dp(32));
+            mini.addView(new PlaybackScrubber(this, video.player), -1, -2);
             return;
         }
         if (music == null || music.current() == null)
@@ -1379,7 +1382,7 @@ public final class MainActivity extends Activity {
             music.player.getPlayWhenReady() ? "Ⅱ" : "▶", "Play or pause", () -> music.toggle(), false));
         row.addView(action("›|", music.spoken ? "Next episode" : "Next song", () -> music.player.seekToNextMediaItem(), false));
         mini.addView(row);
-        mini.addView(new PlaybackScrubber(this, music.player), -1, dp(32));
+        mini.addView(new PlaybackScrubber(this, music.player), -1, -2);
     }
     void queueDialog() {
         if (music != null && music.spoken) {

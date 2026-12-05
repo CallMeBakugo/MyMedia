@@ -16,7 +16,7 @@ Runs on GrapheneOS and Android 11 or newer. Download the signed APK from [GitHub
 
 ## Listening
 
-Tap an album to browse its songs. Use the **Albums** menu to switch to artists, songs, or Jellyfin favorites. Tap a song to play the current list from that point. The song menu offers **Play next** and **Add to queue**. Drag the mini player’s progress bar to seek or tap the title for the full player. In Android Files, tap an audio or video file and select MyMedia. Choose **Always** if Android offers it for that file type. Audio continues with the screen off.
+Tap an album to browse its songs. Use the **Albums** menu to switch to artists, songs, or Jellyfin favorites. Tap a song to play the current list from that point. The song menu offers **Play next** and **Add to queue**. The mini player shows elapsed time to the left of the scrubber and total runtime to the right. Drag to preview a position and release to seek, or tap the title for the full player. In Android Files, tap an audio or video file and select MyMedia. Choose **Always** if Android offers it for that file type. Audio continues with the screen off.
 
 Under **Settings → ReplayGain**, choose **Track** for mixed playlists or **Album** to preserve differences in loudness within an album. Album mode falls back to track gain. The default is **Off**. MyMedia reads gain and peak values exposed by the media extractor, including FLAC/Vorbis comments, Opus R128, MP3 TXXX and iTunes-style M4A tags. Some M4A files using QuickTime metadata keys play at their original level, as does untagged music. Gain affects playback only. With ReplayGain off, MyMedia allows Android to offload audio when the active output supports gapless playback.
 
@@ -56,7 +56,7 @@ A subscription initially puts its three newest episodes in **Inbox**. Earlier ep
 
 Open **Shows → select a show → Show settings → Archive show** to move a finished podcast out of Shows and stop updates. Browse it under **Podcasts → ⋯ → Archived**. You can read its episodes, keep your downloads and history, or choose **Restore to Shows** to resume updates with its previous settings.
 
-Completed podcast downloads join the queue automatically. Open **Podcasts → Downloads**, drag the handles, then tap the episode where you want to start. Playback advances through the downloaded files in that order. The row menu opens show notes and download controls. **Podcasts → ⋯ → Podcast queue** also includes episodes you explicitly queued for streaming. Feed refresh shows the number of subscriptions checked.
+Inbox and Downloads show each episode’s full runtime beside the show name when available. MyMedia can read runtimes from the feed or the downloaded audio. Completed podcast downloads join the queue automatically. Open **Podcasts → Downloads**, drag the handles, then tap the episode where you want to start. Playback advances through the downloaded files in that order. The row menu opens show notes and download controls. **Podcasts → ⋯ → Podcast queue** also includes episodes you explicitly queued for streaming. Feed refresh shows the number of subscriptions checked.
 
 Tap **Show notes** in the podcast player or in any episode’s menu. Notes are saved when the feed refreshes and can be read offline. Links and **Episode website** open in your preferred app.
 

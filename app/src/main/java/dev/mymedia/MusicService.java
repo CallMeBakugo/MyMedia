@@ -340,9 +340,11 @@ public final class MusicService extends MediaSessionService {
             ? new Uri.Builder().scheme("mymedia").authority("podcast").appendPath(t.id).build()
             : t.remote() ? new Uri.Builder().scheme("mymedia").authority("track").appendPath(t.id).build()
                          : Uri.parse(t.uri);
-        MediaMetadata md =
-            new MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album).build();
-        return new MediaItem.Builder().setMediaId(t.id).setUri(uri).setMediaMetadata(md).build();
+        MediaMetadata.Builder md = new MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album);
+        long knownDuration = t.id.startsWith("pod:") ? pods.durationSeconds(t.id) * 1000 : t.duration;
+        if (knownDuration > 0)
+            md.setDurationMs(knownDuration);
+        return new MediaItem.Builder().setMediaId(t.id).setUri(uri).setMediaMetadata(md.build()).build();
     }
     private void persistQueue() {
         if (!spoken)

@@ -3,7 +3,8 @@ package dev.mymedia;
 import android.content.*;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
-import android.net.Uri;
+import android.database.DatabaseUtils;
+import android.media.MediaMetadataRetriever;
 import android.util.Xml;
 import java.io.*;
 import java.net.*;
@@ -149,11 +150,27 @@ final class Podcasts {
     static final class Entry {
         String title = "", url = "", guid = "", notes = "", website = "";
         int notesRank;
-        long date;
+        long date, durationSeconds;
     }
     static final class Feed {
         String title = "";
         List<Entry> entries = new ArrayList<>();
+    }
+    // RSS publishers use seconds, MM:SS or HH:MM:SS for itunes:duration.
+    static long parseDuration(String raw) {
+        String[] parts = raw.trim().split(":", -1);
+        if (parts.length > 3)
+            return 0;
+        long seconds = 0;
+        for (int i = 0; i < parts.length; i++) {
+            if (!parts[i].matches("[0-9]{1,10}"))
+                return 0;
+            long value = Long.parseLong(parts[i]);
+            if (i > 0 && value >= 60)
+                return 0;
+            seconds = seconds * 60 + value;
+        }
+        return seconds <= Integer.MAX_VALUE ? seconds : 0;
     }
     static long date(String raw) {
         try {
@@ -220,6 +237,8 @@ final class Podcasts {
                     e.website = EpisodeNotes.webUrl(base.toString(), p.getAttributeValue(null, "href"));
                 } else if ("guid".equals(name) || "id".equals(name))
                     e.guid = p.nextText().trim();
+                else if ("duration".equals(name))
+                    e.durationSeconds = parseDuration(p.nextText());
                 else if ("pubDate".equals(name) || "published".equals(name)
                     || ("updated".equals(name) && e.date == 0))
                     e.date = date(p.nextText().trim());
@@ -282,8 +301,8 @@ final class Podcasts {
                 db.execSQL("UPDATE episodes SET "
                         + "title=?,url=?,published=?,guid=COALESCE(NULLIF(?,''),guid),notes=COALESCE(NULLIF("
                         + "?,''),notes),"
-                        + "website=COALESCE(NULLIF(?,''),website) WHERE id=?",
-                    new Object[] {e.title, e.url, e.date, e.guid, e.notes, e.website, key});
+                        + "website=COALESCE(NULLIF(?,''),website),total=CASE WHEN total<=1 AND ?>0 THEN ? ELSE total END WHERE id=?",
+                    new Object[] {e.title, e.url, e.date, e.guid, e.notes, e.website, e.durationSeconds, e.durationSeconds, key});
                 count++;
             }
             db.execSQL("UPDATE feeds SET title=?,checked=?,error='' WHERE id=?",
@@ -311,6 +330,38 @@ final class Podcasts {
                 if (file.getName().matches("[0-9a-f]{64}") && file.length() > 0)
                     ids.add("pod:" + file.getName());
         return ids;
+    }
+    // Older sync clients use position=total=1 to mark an episode played with unknown length.
+    static final String DISPLAY_DURATION = "CASE WHEN total=1 AND played=1 AND syncStamp>0 THEN 0 ELSE total END";
+    long durationSeconds(String id) {
+        return DatabaseUtils.longForQuery(db,
+            "SELECT COALESCE((SELECT " + DISPLAY_DURATION + " FROM episodes WHERE id=?),0)", new String[] {id});
+    }
+    // Called on a worker thread. Older downloads may predate duration metadata in the feed cache.
+    void fillDownloadDurations() {
+        boolean updated = false;
+        for (String id : copies()) {
+            if (Thread.currentThread().isInterrupted())
+                break;
+            if (durationSeconds(id) <= 1)
+                updated |= readDownloadDuration(id);
+        }
+        if (updated)
+            lib.changed();
+    }
+    private boolean readDownloadDuration(String id) {
+        try (FileInputStream in = new FileInputStream(file(id));
+             MediaMetadataRetriever reader = new MediaMetadataRetriever()) {
+            reader.setDataSource(in.getFD());
+            long seconds = Long.parseLong(reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)) / 1000;
+            if (seconds > 0) {
+                db.execSQL("UPDATE episodes SET total=? WHERE id=?", new Object[] {seconds, id});
+                return true;
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // Some containers only report their duration once the player prepares them.
+        }
+        return false;
     }
     boolean ready(String id) {
         return file(id).length() > 0;
@@ -372,6 +423,7 @@ final class Podcasts {
                 tmp.delete();
             }
         }
+        readDownloadDuration(id);
         db.execSQL("UPDATE episodes SET wanted=0,error='' WHERE id=?", new Object[] {id});
         lib.changed();
     }

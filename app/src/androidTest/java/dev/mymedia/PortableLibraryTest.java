@@ -89,6 +89,35 @@ public class PortableLibraryTest {
             "1", lib.value("SELECT inbox FROM episodes WHERE id=?", Podcasts.episodeId(feed, "6", "")));
     }
     @Test
+    public void episodeRuntimeSurvivesRefreshAndOlderDownloadsWorkOffline() throws Exception {
+        String url = "https://example.invalid/durations", feed = pod.subscribe(url, "", "", false);
+        String xml = "<rss xmlns:itunes='http://www.itunes.com/dtds/podcast-1.0.dtd'><channel><item>"
+            + "<guid>long</guid><itunes:duration>1:07:09</itunes:duration><enclosure url='/a.mp3'/>"
+            + "</item></channel></rss>";
+        Podcasts.Feed data = Podcasts.parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)), new URL(url));
+        String id = Podcasts.episodeId(feed, "long", "");
+        pod.merge(feed, url, data);
+        assertEquals(4029, pod.durationSeconds(id));
+        assertEquals("1:07:09 · Show", MediaHub.episodeSubtitle("Show", pod.durationSeconds(id)));
+        data.entries.get(0).durationSeconds = 0;
+        pod.merge(feed, url, data);
+        assertEquals(4029, pod.durationSeconds(id));
+        assertEquals(159, Podcasts.parseDuration("2:39"));
+        assertEquals(1800, Podcasts.parseDuration("1800"));
+        assertEquals(0, Podcasts.parseDuration("1:60"));
+        assertEquals(0, Podcasts.parseDuration("unknown"));
+        assertEquals(0, Podcasts.parseDuration("9999999999999999999"));
+        pod.db.execSQL("UPDATE episodes SET total=0,position=1200 WHERE id=?", new Object[]{id});
+        File audio = pod.file(id);
+        audio.getParentFile().mkdirs();
+        try (InputStream in = InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("tone.flac")) {
+            java.nio.file.Files.copy(in, audio.toPath());
+        }
+        pod.fillDownloadDurations();
+        assertEquals(2, pod.durationSeconds(id));
+        assertEquals(1200, pod.episode(id).resumeMs);
+    }
+    @Test
     public void clearingInboxAndUnsubscribingPreserveEpisodeState() throws Exception {
         String firstUrl = "https://example.invalid/one", secondUrl = "https://example.invalid/two";
         String first = pod.subscribe(firstUrl, "", "", true);
