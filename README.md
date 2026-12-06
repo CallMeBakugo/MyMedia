@@ -56,6 +56,8 @@ A subscription initially puts its three newest episodes in **Inbox**. Earlier ep
 
 Open **Shows → select a show → Show settings → Archive show** to move a finished podcast out of Shows and stop updates. Browse it under **Podcasts → ⋯ → Archived**. You can read its episodes, keep your downloads and history, or choose **Restore to Shows** to resume updates with its previous settings.
 
+In **Podcasts → Inbox**, swipe an episode left to dismiss it or right to download it. A right swipe keeps the episode in the Inbox. Tap an episode for its full menu.
+
 Inbox and Downloads show each episode’s full runtime beside the show name when available. MyMedia can read runtimes from the feed or the downloaded audio. Completed podcast downloads join the queue automatically. Open **Podcasts → Downloads**, drag the handles, then tap the episode where you want to start. Playback advances through the downloaded files in that order. The row menu opens show notes and download controls. **Podcasts → ⋯ → Podcast queue** also includes episodes you explicitly queued for streaming. Feed refresh shows the number of subscriptions checked.
 
 Tap **Show notes** in the podcast player or in any episode’s menu. Notes are saved when the feed refreshes and can be read offline. Links and **Episode website** open in your preferred app.

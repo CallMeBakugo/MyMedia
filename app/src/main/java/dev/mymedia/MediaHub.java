@@ -43,6 +43,12 @@ final class MediaHub {
             progress.setProgress(p.done());
         }
     }
+    android.os.Parcelable inboxScroll;
+    PodcastInbox inboxList;
+    void redraw() {
+        if (inboxList == null || !inboxList.deferRedraw())
+            a.screen();
+    }
     boolean checkedDownloadDurations;
     void podcasts() {
         if (!checkedDownloadDurations) {
@@ -175,6 +181,8 @@ final class MediaHub {
                     : filter.equals("Inbox") ? "Your inbox is clear."
                                              : "No episodes here yet.",
                 16, a.MUTED, false));
+        } else if (!archived && selected.isEmpty() && filter.equals("Inbox")) {
+            a.stretch(a.body, new PodcastInbox(this, ids, titles, details));
         } else {
             ListView list = new ListView(a);
             a.stretch(a.body, list);
@@ -511,6 +519,24 @@ final class MediaHub {
             .setNegativeButton("Close", null)
             .show();
     }
+    void inboxAction(String id, boolean download) {
+        if (!download) {
+            pod.db.execSQL("UPDATE episodes SET inbox=0,wanted=CASE WHEN wanted=1 THEN 0 ELSE wanted END WHERE id=?",
+                new Object[] {id});
+            a.toast("Dismissed from inbox.");
+        } else if (pod.ready(id)) {
+            a.toast("Already downloaded.");
+        } else {
+            ContentValues request = new ContentValues();
+            request.put("wanted", 2);
+            request.put("error", "");
+            int changed = pod.db.update("episodes", request, "id=? AND (wanted<>2 OR error<>'')", new String[] {id});
+            a.toast(changed == 0 ? "Already queued for download." : lib.offline()
+                ? "Queued for when offline mode is off." : "Queued for download.");
+        }
+        PodcastJobs.schedule(lib);
+        redraw();
+    }
     void episode(String id) {
         Track t = pod.episode(id);
         boolean ready = pod.ready(id),
@@ -557,9 +583,8 @@ final class MediaHub {
                             pod.remove(id, false);
                             break;
                         case "Download episode":
-                            pod.db.execSQL(
-                                "UPDATE episodes SET wanted=2,error='' WHERE id=?", new Object[] {id});
-                            break;
+                            inboxAction(id, true);
+                            return;
                         case "Mark played":
                             pod.db.execSQL("UPDATE episodes SET "
                                            + "played=1,position=0,inbox=0,wanted=0,error='' WHERE id=?",
@@ -569,10 +594,9 @@ final class MediaHub {
                             pod.db.execSQL(
                                 "UPDATE episodes SET played=0,position=0 WHERE id=?", new Object[] {id});
                             break;
-                        default:
-                            pod.db.execSQL("UPDATE episodes SET inbox=0,wanted=CASE WHEN wanted=1 THEN 0 "
-                                           + "ELSE wanted END WHERE id=?",
-                                new Object[] {id});
+                        case "Dismiss from inbox":
+                            inboxAction(id, false);
+                            return;
                     }
                     PodcastJobs.schedule(lib);
                     a.screen();

@@ -393,7 +393,7 @@ public final class MainActivity extends Activity {
                 audio = a;
                 videos = v;
                 loaded = true;
-                screen();
+                hub.redraw();
             });
         });
     }

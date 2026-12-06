@@ -97,8 +97,14 @@ public final class PodcastJobs extends JobService {
                     }
                 } else if (id == REFRESH)
                     refreshAll(p);
-                else
-                    drain(p, id == MANUAL ? 2 : 1);
+                else {
+                    int type = id == MANUAL ? 2 : 1;
+                    // Swiping several episodes can add work after drain opened its database cursor.
+                    do {
+                        drain(p, type);
+                    } while (id == MANUAL && !lib.offline() && !Thread.currentThread().isInterrupted()
+                        && !lib.value("SELECT id FROM episodes WHERE wanted=? AND error='' LIMIT 1", "2").isEmpty());
+                }
             }
             if (!Thread.currentThread().isInterrupted()) {
                 lib.changed();
