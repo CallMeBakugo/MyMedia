@@ -1463,8 +1463,7 @@ public final class MainActivity extends Activity {
             return;
         LinearLayout panel = col();
         pad(panel, 20, 12);
-        TextView title = label("", 23, INK, true), artist = label("", 15, MUTED, false),
-                 clock = label("", 13, MINT, false);
+        TextView title = label("", 23, INK, true), artist = label("", 15, MUTED, false);
         panel.setBackgroundColor(PANEL);
         ImageView cover = new ImageView(this);
         cover.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -1473,10 +1472,7 @@ public final class MainActivity extends Activity {
         panel.addView(title);
         panel.addView(artist);
         gap(panel, 12);
-        SeekBar seek = new SeekBar(this);
-        seek.setMax(1000);
-        panel.addView(seek);
-        panel.addView(clock);
+        panel.addView(new PlaybackScrubber(this, music.player));
         LinearLayout buttons = line();
         panel.addView(buttons);
         weight(buttons, action("|‹", music.spoken ? "Previous episode" : "Previous song", () -> music.player.seekToPrevious(), false));
@@ -1499,18 +1495,6 @@ public final class MainActivity extends Activity {
             if (music != null && music.spoken && music.current() != null)
                 EpisodeNotes.show(this, music.current().id);
         });
-        boolean[] dragging = {false};
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int p, boolean user) {}
-            public void onStartTrackingTouch(SeekBar s) {
-                dragging[0] = true;
-            }
-            public void onStopTrackingTouch(SeekBar s) {
-                dragging[0] = false;
-                if (music != null && music.player.getDuration() > 0)
-                    music.player.seekTo(music.player.getDuration() * s.getProgress() / 1000);
-            }
-        });
         Runnable tick = new Runnable() {
             String displayedId = "";
             public void run() {
@@ -1524,10 +1508,6 @@ public final class MainActivity extends Activity {
                     title.setText(t.title);
                     artist.setText(t.album.isEmpty() ? t.artist : t.artist + "  ·  " + t.album);
                 }
-                long pos = music.player.getCurrentPosition(), duration = music.player.getDuration();
-                clock.setText(time(pos) + "  /  " + time(duration));
-                if (!dragging[0])
-                    seek.setProgress(duration > 0 ? (int) (1000 * pos / duration) : 0);
                 toggle.setText(music.player.getPlayWhenReady() ? "Pause" : "Play");
                 handler.postDelayed(this, 400);
             }

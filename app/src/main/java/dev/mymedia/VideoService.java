@@ -80,6 +80,8 @@ public final class VideoService extends MediaSessionService {
         PlaybackRenderers renderers = new PlaybackRenderers(this, null);
         recovery = renderers.recovery;
         player = new ExoPlayer.Builder(this, renderers)
+                     .setSeekBackIncrementMs(PlaybackScrubber.SKIP_MS)
+                     .setSeekForwardIncrementMs(PlaybackScrubber.SKIP_MS)
                      .setTrackSelector(recovery)
                      .setMediaSourceFactory(new DefaultMediaSourceFactory(() -> new TrackSource(lib)))
                      .build();

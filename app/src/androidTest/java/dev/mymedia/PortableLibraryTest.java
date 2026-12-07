@@ -48,6 +48,48 @@ public class PortableLibraryTest {
         }
     }
     @Test
+    public void clearPendingOnlyResetsDownloadRequests() throws Exception {
+        String feed = pod.subscribe("https://example.invalid/pending", "", "", true);
+        String done = Podcasts.episodeId(feed, "done", ""), pending = Podcasts.episodeId(feed, "pending", ""),
+               failed = Podcasts.episodeId(feed, "failed", ""), automatic = Podcasts.episodeId(feed, "new", "");
+        for (String id : new String[] {done, pending, failed, automatic}) {
+            pod.db.execSQL(
+                "INSERT INTO "
+                + "episodes(id,feed,title,url,published,inbox,position,played,wanted,error,downloadRequest)"
+                    + " VALUES(?,?,?,?,1,1,91000,0,?,?,?)",
+                new Object[] {id, feed, "Episode", "https://example.invalid/audio",
+                    id.equals(done)            ? 0
+                        : id.equals(automatic) ? 1
+                                               : 2,
+                    id.equals(failed) ? "Server returned HTTP 404." : "", "request"});
+        }
+        File copy = pod.file(done);
+        copy.getParentFile().mkdirs();
+        try (FileOutputStream out = new FileOutputStream(copy)) {
+            out.write(1);
+        }
+        assertEquals(3, pod.clearPendingDownloads());
+        assertTrue(pod.ready(done));
+        assertEquals("4",
+            lib.value("SELECT count(*) FROM episodes WHERE feed=? AND wanted=0 AND error='' AND inbox=1 AND "
+                      + "position=91000",
+                feed));
+        assertEquals("", lib.value("SELECT downloadRequest FROM episodes WHERE id=?", pending));
+        assertEquals("1", lib.value("SELECT automatic FROM feeds WHERE id=?", feed));
+        assertEquals(0, pod.clearPendingDownloads());
+    }
+    @Test
+    public void tenSecondSeeksClampAndRangeSizesUseTheWholeFile() {
+        assertEquals(0, PlaybackScrubber.skipTarget(4200, 30000, false));
+        assertEquals(12000, PlaybackScrubber.skipTarget(22000, 30000, false));
+        assertEquals(22000, PlaybackScrubber.skipTarget(12000, 30000, true));
+        assertEquals(30000, PlaybackScrubber.skipTarget(29600, 30000, true));
+        assertEquals(12500, PlaybackScrubber.skipTarget(2500, -1, true));
+        assertEquals(20000000000L, Podcasts.rangeTotal("bytes 0-0/20000000000"));
+        assertEquals(-1, Podcasts.rangeTotal("bytes 0-0/*"));
+        assertEquals(-1, Podcasts.rangeTotal(null));
+    }
+    @Test
     public void enclosureSizesFollowTheSelectedUrlAndRemainAvailableOffline() throws Exception {
         String base = "https://example.invalid/show";
         String feed = pod.subscribe(base, "", "", false);

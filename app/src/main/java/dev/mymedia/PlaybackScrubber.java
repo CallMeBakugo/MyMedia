@@ -3,12 +3,15 @@ package dev.mymedia;
 import android.content.Context;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import androidx.media3.common.Player;
 
 final class PlaybackScrubber extends LinearLayout {
+    static final long SKIP_MS = 10000;
+    private final TextView back, forward;
     private final Player player;
     private final MusicService book;
     private final SeekBar bar;
@@ -25,9 +28,9 @@ final class PlaybackScrubber extends LinearLayout {
         this.book = book;
         this.player = player;
         float density = getResources().getDisplayMetrics().density;
-        int inset = Math.round(12 * density);
+        int inset = Math.round(4 * density);
         setPadding(inset, 0, inset, 0);
-        setMinimumHeight(Math.round(32 * density));
+        setMinimumHeight(Math.round(48 * density));
         setGravity(Gravity.CENTER_VERTICAL);
         setLayoutDirection(LAYOUT_DIRECTION_LTR);
         setBackgroundColor(0xd0101817);
@@ -36,9 +39,14 @@ final class PlaybackScrubber extends LinearLayout {
         bar = new SeekBar(context);
         bar.setMax(10000);
         bar.setContentDescription("Playback position");
+        int buttonSize = Math.round(48 * density);
+        back = skipButton(context, false);
+        forward = skipButton(context, true);
+        addView(back, buttonSize, buttonSize);
         addView(elapsed);
         addView(bar, new LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
         addView(duration);
+        addView(forward, buttonSize, buttonSize);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onStartTrackingTouch(SeekBar bar) {
                 dragging = true;
@@ -59,6 +67,39 @@ final class PlaybackScrubber extends LinearLayout {
                 update();
             }
         });
+    }
+    private TextView skipButton(Context context, boolean ahead) {
+        Button button = new Button(context, null, android.R.attr.borderlessButtonStyle);
+        button.setPadding(0, 0, 0, 0);
+        button.setMinWidth(0);
+        button.setMinHeight(0);
+        button.setMinimumWidth(0);
+        button.setMinimumHeight(0);
+        button.setText(ahead ? "+10" : "−10");
+        button.setSingleLine();
+        button.setTextSize(14);
+        button.setGravity(Gravity.CENTER);
+        button.setTextColor(MainActivity.MINT);
+        String label = ahead ? "Forward 10 seconds" : "Back 10 seconds";
+        button.setContentDescription(label);
+        button.setTooltipText(label);
+        button.setFocusable(true);
+        android.util.TypedValue ripple = new android.util.TypedValue();
+        if (context.getTheme().resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, ripple, true))
+            button.setBackgroundResource(ripple.resourceId);
+        button.setOnClickListener(v -> {
+            if (!player.isCurrentMediaItemSeekable())
+                return;
+            long pos = book == null ? player.getCurrentPosition() : book.bookPosition();
+            seek(skipTarget(pos, length(), ahead));
+            update();
+        });
+        return button;
+    }
+    static long skipTarget(long position, long length, boolean ahead) {
+        long target = Math.max(0, position + (ahead ? SKIP_MS : -SKIP_MS));
+        return length > 0 ? Math.min(length, target) : target;
     }
     private static TextView clock(Context context) {
         TextView text = new TextView(context);
@@ -99,7 +140,12 @@ final class PlaybackScrubber extends LinearLayout {
         if (!isShown() || !isAttachedToWindow())
             return;
         long total = length(), pos = book == null ? player.getCurrentPosition() : book.bookPosition();
-        bar.setEnabled(total > 0 && player.isCurrentMediaItemSeekable());
+        boolean seekable = player.isCurrentMediaItemSeekable();
+        bar.setEnabled(total > 0 && seekable);
+        back.setEnabled(seekable);
+        forward.setEnabled(seekable);
+        back.setAlpha(seekable ? 1f : .45f);
+        forward.setAlpha(seekable ? 1f : .45f);
         if (!dragging) {
             bar.setProgress(total > 0 ? (int) (bar.getMax() * pos / total) : 0);
             Long knownDuration = player.getMediaMetadata().durationMs;

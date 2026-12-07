@@ -398,15 +398,7 @@ final class BookScreen {
         a.pad(panel, 18, 12);
         panel.addView(a.label(book.author(), 16, MainActivity.MUTED, false));
         panel.addView(new PlaybackScrubber(a, m.player, m));
-        LinearLayout controls = a.line();
-        panel.addView(controls);
-        a.weight(controls,
-            a.action(
-                "−15 s", "Back 15 seconds", () -> m.seekBook(Math.max(0, m.bookPosition() - 15000)), false));
-        a.weight(controls, a.action("Play / pause", "Play or pause audiobook", m::toggle, true));
-        a.weight(controls,
-            a.action("+30 s", "Forward 30 seconds",
-                () -> m.seekBook(Math.min(m.bookDuration(), m.bookPosition() + 30000)), false));
+        panel.addView(a.action("Play / pause", "Play or pause audiobook", m::toggle, true));
         new AlertDialog.Builder(a)
             .setTitle(book.title())
             .setView(panel)

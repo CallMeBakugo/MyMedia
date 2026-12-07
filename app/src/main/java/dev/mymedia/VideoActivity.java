@@ -74,6 +74,8 @@ public final class VideoActivity extends Activity {
         view.setShowSubtitleButton(true);
         view.setShowNextButton(false);
         view.setShowPreviousButton(false);
+        view.setShowRewindButton(true);
+        view.setShowFastForwardButton(true);
         LinearLayout actions = new LinearLayout(this);
         Button back = new Button(this);
         back.setText("‹  Library");
@@ -113,8 +115,8 @@ public final class VideoActivity extends Activity {
             @Override
             public boolean onDoubleTap(MotionEvent e) {
                 if (player != null) {
-                    long delta = e.getX() > view.getWidth() / 2f ? 10000 : -10000;
-                    player.seekTo(Math.max(0, player.getCurrentPosition() + delta));
+                    player.seekTo(PlaybackScrubber.skipTarget(
+                        player.getCurrentPosition(), player.getDuration(), e.getX() > view.getWidth() / 2f));
                 }
                 return true;
             }

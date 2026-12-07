@@ -49,9 +49,24 @@ public final class PodcastJobs extends JobService {
         }
     }
     static String failure(Exception e) {
+        if (e instanceof Podcasts.HttpException http && (http.status == 401 || http.status == 403))
+            return "Podcast host denied access (HTTP " + http.status
+                + "). Check the feed address and subscription access.";
         if (e instanceof java.io.IOException && e.getMessage() != null
             && e.getMessage().matches("Server returned HTTP [0-9]+\\."))
             return e.getMessage();
+        if (e instanceof java.net.ProtocolException
+            && ("Podcast redirect loop.".equals(e.getMessage())
+                || "Too many podcast redirects.".equals(e.getMessage())))
+            return e.getMessage();
+        if (e instanceof java.net.UnknownHostException)
+            return "Could not resolve the podcast host. Check DNS and network access.";
+        if (e instanceof javax.net.ssl.SSLException)
+            return "Could not establish a secure connection to the podcast host.";
+        if (e instanceof java.net.SocketTimeoutException)
+            return "The podcast host timed out.";
+        if (e instanceof java.io.EOFException)
+            return "The podcast host sent an incomplete file.";
         return "Could not complete request. Check connection, feed access and storage.";
     }
     static final String PROGRESS = "dev.mymedia.PODCAST_PROGRESS";
@@ -114,12 +129,12 @@ public final class PodcastJobs extends JobService {
         return true;
     }
     private void drain(Podcasts p, int type) {
-        try (Cursor c = p.db.rawQuery(
-                 "SELECT id,feed FROM episodes WHERE wanted=? AND error='' ORDER BY published DESC",
+        try (Cursor c = p.db.rawQuery("SELECT id,feed,downloadRequest FROM episodes WHERE wanted=? AND "
+                                      + "error='' ORDER BY published DESC",
                  new String[] {String.valueOf(type)})) {
             java.util.Map<String, Integer> remaining = new java.util.HashMap<>();
             while (c.moveToNext() && !p.lib.offline() && !Thread.currentThread().isInterrupted()) {
-                String id = c.getString(0), feed = c.getString(1);
+                String id = c.getString(0), feed = c.getString(1), request = c.getString(2);
                 if (type == 1 && remaining.computeIfAbsent(feed, k -> {
                         int slots = 3;
                         try (Cursor rows =
@@ -134,12 +149,14 @@ public final class PodcastJobs extends JobService {
                 try {
                     if (!String.valueOf(type).equals(p.lib.value("SELECT wanted FROM episodes WHERE id=?", id)))
                         continue;
-                    p.download(id);
+                    p.download(id, request, type);
                     if (type == 1)
                         remaining.put(feed, remaining.get(feed) - 1);
                 } catch (Exception e) {
                     if (!p.lib.offline() && !Thread.currentThread().isInterrupted())
-                        p.db.execSQL("UPDATE episodes SET error=? WHERE id=? AND wanted=?", new Object[] {failure(e), id, type});
+                        p.db.execSQL(
+                            "UPDATE episodes SET error=? WHERE id=? AND wanted=? AND downloadRequest=?",
+                            new Object[] {failure(e), id, type, request});
                 }
             }
         }

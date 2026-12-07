@@ -302,6 +302,8 @@ public final class MusicService extends MediaSessionService {
         PlaybackRenderers renderers = new PlaybackRenderers(this, lib.prefs);
         recovery = renderers.recovery;
         player = new ExoPlayer.Builder(this, renderers)
+                     .setSeekBackIncrementMs(PlaybackScrubber.SKIP_MS)
+                     .setSeekForwardIncrementMs(PlaybackScrubber.SKIP_MS)
                      .setTrackSelector(recovery)
                      .setWakeMode(C.WAKE_MODE_LOCAL)
                      .setMediaSourceFactory(new DefaultMediaSourceFactory(() -> new TrackSource(lib))

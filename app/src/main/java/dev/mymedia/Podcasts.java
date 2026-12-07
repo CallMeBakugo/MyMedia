@@ -46,6 +46,7 @@ final class Podcasts {
             + "PRIMARY KEY(day,kind,item))");
         db.execSQL("CREATE TABLE imported_time(item TEXT PRIMARY KEY,month TEXT,title TEXT,ms INTEGER)");
     }
+    private static final int MAX_REDIRECTS = 20;
     static String hash(String s) {
         try {
             byte[] bytes = MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8));
@@ -113,7 +114,11 @@ final class Podcasts {
             auth = new String[] {c.getString(0), c.getString(1), c.getString(2)};
         }
         URL origin = https(auth[0]), url = https(address);
-        for (int i = 0; i < 8; i++) {
+        Set<String> visited = new HashSet<>();
+        // Syndication and ad measurement can legitimately add several HTTPS redirects before the CDN.
+        for (int redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
+            if (!visited.add(url.toExternalForm()))
+                throw new java.net.ProtocolException("Podcast redirect loop.");
             if (lib.offline() || Thread.currentThread().isInterrupted())
                 throw new InterruptedIOException();
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -144,13 +149,13 @@ final class Podcasts {
                         throw new IOException("Redirect missing its destination.");
                     url = https(new URL(url, next).toString());
                 } else
-                    throw new IOException("Server returned HTTP " + status + ".");
+                    throw new HttpException(status);
             } finally {
                 if (!keep)
                     conn.disconnect();
             }
         }
-        throw new IOException("Too many redirects.");
+        throw new java.net.ProtocolException("Too many podcast redirects.");
     }
     static final class Entry {
         String title = "", url = "", guid = "", notes = "", website = "";
@@ -400,16 +405,50 @@ final class Podcasts {
             long bytes = c.getLong(0);
             if (bytes > 0 || lib.offline())
                 return bytes;
-            HttpURLConnection head = connect(c.getString(1), c.getString(2), null, "HEAD");
+            String feed = c.getString(1), url = c.getString(2);
             try {
-                bytes = head.getResponseCode() == 200 ? head.getContentLengthLong() : -1;
-                if (bytes > 0)
-                    db.execSQL("UPDATE episodes SET bytes=? WHERE id=? AND url=? AND bytes=0",
-                        new Object[] {bytes, id, c.getString(2)});
-                return bytes;
-            } finally {
-                head.disconnect();
+                HttpURLConnection head = connect(feed, url, null, "HEAD");
+                try {
+                    if (head.getResponseCode() == 200)
+                        bytes = head.getContentLengthLong();
+                } finally {
+                    head.disconnect();
+                }
+            } catch (HttpException unsupported) {
+                if (unsupported.status != 405 && unsupported.status != 501 && unsupported.status != 403)
+                    throw unsupported;
             }
+            if (bytes <= 0) {
+                HttpURLConnection probe = connect(feed, url, "bytes=0-0", "GET");
+                try {
+                    if (probe.getResponseCode() == 200)
+                        bytes = probe.getContentLengthLong();
+                    else if (probe.getResponseCode() == 206)
+                        bytes = rangeTotal(probe.getHeaderField("Content-Range"));
+                } finally {
+                    probe.disconnect();
+                }
+            }
+            if (bytes > 0)
+                db.execSQL("UPDATE episodes SET bytes=? WHERE id=? AND url=? AND bytes=0",
+                    new Object[] {bytes, id, url});
+            return bytes;
+        }
+    }
+    static long rangeTotal(String header) {
+        if (header == null || !header.matches("(?i)bytes 0-0/[0-9]+"))
+            return -1;
+        try {
+            return Long.parseLong(header.substring(header.indexOf('/') + 1));
+        } catch (NumberFormatException invalid) {
+            return -1;
+        }
+    }
+    static final class HttpException extends IOException {
+        final int status;
+        HttpException(int status) {
+            super("Server returned HTTP " + status + ".");
+            this.status = status;
         }
     }
     HttpURLConnection audio(String id, String range) throws IOException {
@@ -419,44 +458,63 @@ final class Podcasts {
             return connect(c.getString(0), c.getString(1), range);
         }
     }
-    void download(String id) throws Exception {
+    int clearPendingDownloads() {
+        synchronized (Podcasts.class) {
+            android.content.ContentValues cleared = new android.content.ContentValues();
+            cleared.put("wanted", 0);
+            cleared.put("error", "");
+            cleared.put("downloadRequest", "");
+            return db.update("episodes", cleared, "wanted<>0 OR error<>''", null);
+        }
+    }
+    private boolean requested(String id, String request, int type) {
+        return !lib.value("SELECT id FROM episodes WHERE id=? AND downloadRequest=? AND wanted=?", id, request,
+                       String.valueOf(type))
+                    .isEmpty();
+    }
+    void download(String id, String request, int type) throws Exception {
         File dest = file(id);
         dest.getParentFile().mkdirs();
         if (!ready(id)) {
-            HttpURLConnection conn = audio(id, null);
             File tmp = File.createTempFile("episode-", ".part", dest.getParentFile());
-            try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(tmp)) {
-                long count = 0;
-                int n;
-                long lastCheck = android.os.SystemClock.elapsedRealtime();
-                byte[] buf = new byte[65536];
-                while ((n = in.read(buf)) != -1) {
-                    if (lib.offline() || Thread.currentThread().isInterrupted())
-                        throw new InterruptedIOException();
-                    long now = android.os.SystemClock.elapsedRealtime();
-                    if (now - lastCheck >= 1000) {
-                        if ("0".equals(lib.value("SELECT wanted FROM episodes WHERE id=?", id))) return;
-                        lastCheck = now;
+            try {
+                HttpURLConnection conn = audio(id, null);
+                try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(tmp)) {
+                    byte[] buf = new byte[65536];
+                    long count = 0, lastCheck = 0;
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        if (lib.offline() || Thread.currentThread().isInterrupted())
+                            throw new InterruptedIOException();
+                        long now = android.os.SystemClock.elapsedRealtime();
+                        if (now - lastCheck >= 1000) {
+                            if (!requested(id, request, type))
+                                return;
+                            lastCheck = now;
+                        }
+                        out.write(buf, 0, n);
+                        count += n;
                     }
-                    out.write(buf, 0, n);
-                    count += n;
+                    long length = conn.getContentLengthLong();
+                    if (count == 0 || length >= 0 && count != length)
+                        throw new EOFException();
+                    out.getFD().sync();
+                } finally {
+                    conn.disconnect();
                 }
-                if (count == 0 || conn.getContentLengthLong() >= 0 && conn.getContentLengthLong() != count)
-                    throw new EOFException();
-                out.getFD().sync();
                 synchronized (Podcasts.class) {
-                    if (Arrays.asList("1", "2").contains(
-                            lib.value("SELECT wanted FROM episodes WHERE id=?", id))
-                        && !tmp.renameTo(dest))
+                    if (!requested(id, request, type))
+                        return;
+                    if (!tmp.renameTo(dest))
                         throw new IOException("Could not finish download.");
                 }
             } finally {
-                conn.disconnect();
                 tmp.delete();
             }
         }
         readDownloadDuration(id);
-        db.execSQL("UPDATE episodes SET wanted=0,error='' WHERE id=?", new Object[] {id});
+        db.execSQL("UPDATE episodes SET wanted=0,error='' WHERE id=? AND downloadRequest=? AND wanted=?",
+            new Object[] {id, request, type});
         lib.changed();
     }
     void remove(String id, boolean finished) {

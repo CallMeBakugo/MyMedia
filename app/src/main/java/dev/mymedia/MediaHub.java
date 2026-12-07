@@ -107,7 +107,8 @@ final class MediaHub {
                      null)) {
                 while (c.moveToNext()) {
                     pending.add(c.getString(0));
-                    labels.add(c.getString(1) + (c.getString(2).isEmpty() ? " · Queued" : " · Failed"));
+                    labels.add(c.getString(1)
+                        + (c.getString(2).isEmpty() ? " · Queued" : "\nFailed · " + c.getString(2)));
                 }
             }
             if (!pending.isEmpty())
@@ -116,6 +117,24 @@ final class MediaHub {
                         -> new AlertDialog.Builder(a)
                             .setTitle("Pending downloads")
                             .setItems(labels.toArray(new String[0]), (d, i) -> episode(pending.get(i)))
+                            .setNegativeButton("Close", null)
+                            .setNeutralButton("Clear pending",
+                                (d, w)
+                                    -> new AlertDialog.Builder(a)
+                                        .setTitle("Clear pending downloads?")
+                                        .setMessage("Cancel queued and in-progress podcast downloads and clear "
+                                                    + "failed requests. Completed episodes stay on your phone.")
+                                        .setNegativeButton("Cancel", null)
+                                        .setPositiveButton("Clear pending",
+                                            (confirm, choice) -> {
+                                                int cleared = pod.clearPendingDownloads();
+                                                PodcastJobs.schedule(lib);
+                                                lib.changed();
+                                                redraw();
+                                                a.toast(
+                                                    quantity(cleared, "request cleared", "requests cleared"));
+                                            })
+                                        .show())
                             .show(),
                     false));
             if (a.music != null)
@@ -551,6 +570,7 @@ final class MediaHub {
             return;
         ContentValues request = new ContentValues();
         request.put("wanted", 2);
+        request.put("downloadRequest", UUID.randomUUID().toString());
         request.put("error", "");
         int changed =
             pod.db.update("episodes", request, "id=? AND (wanted<>2 OR error<>'')", new String[] {id});
