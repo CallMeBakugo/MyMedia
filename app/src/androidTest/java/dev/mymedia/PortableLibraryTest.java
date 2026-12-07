@@ -39,12 +39,42 @@ public class PortableLibraryTest {
     public void cleanup() throws Exception {
         lib.close();
         ctx.deleteSharedPreferences(namespace + "library");
+        ctx.deleteSharedPreferences(namespace + "audiobookshelf");
         ctx.deleteSharedPreferences(namespace + "VideoActivity");
         try (java.util.stream.Stream<java.nio.file.Path> paths = java.nio.file.Files.walk(testDir.toPath())) {
             for (java.nio.file.Path path :
                 paths.sorted(Comparator.reverseOrder()).toArray(java.nio.file.Path[] ::new))
                 java.nio.file.Files.delete(path);
         }
+    }
+    @Test
+    public void audiobookBackupRestoresAccountBookmarksAndKeepsNewerProgress() throws Exception {
+        var account = isolated.getSharedPreferences("audiobookshelf", 0);
+        account.edit().putString("scope", "reader").commit();
+        BookLibrary books = new BookLibrary(lib);
+        String id = ShelfApi.key("reader", "sample"), other = ShelfApi.key("another", "sample");
+        books.db.execSQL("INSERT INTO books(id,scope,title,author,length,visible) VALUES(?,?,?,?,?,1)",
+            new Object[] {id, "reader", "Sample book", "Author", 200000});
+        books.db.execSQL("INSERT INTO book_progress VALUES(?,?,?,?,1)", new Object[] {id, 118000, 0, 200});
+        File backup = new File(testDir, "book.backup");
+        char[] pass = "fixture-only passphrase".toCharArray();
+        PortableBackup.write(lib, Uri.fromFile(backup), pass);
+        books.db.delete("books", null, null);
+        books.db.delete("book_progress", null, null);
+        PortableBackup.restore(lib, Uri.fromFile(backup), pass);
+        assertEquals(118000, books.book(id).position());
+        assertFalse(books.book(id).finished());
+        assertFalse(books.ready(books.book(id)));
+        books.db.execSQL(
+            "UPDATE book_progress SET finished=1,pos=200000,stamp=201 WHERE id=?", new Object[] {id});
+        PortableBackup.restore(lib, Uri.fromFile(backup), pass);
+        BookJobs.remove(books, id);
+        assertTrue(books.book(id).finished());
+        assertEquals(200000, books.book(id).position());
+        account.edit().putString("scope", "another").commit();
+        assertNull(new BookLibrary(lib).book(id));
+        assertNull(new BookLibrary(lib).book(other));
+        assertTrue(new BookLibrary(lib).list().isEmpty());
     }
     @Test
     public void inboxAndFilesSurviveRefresh() throws Exception {

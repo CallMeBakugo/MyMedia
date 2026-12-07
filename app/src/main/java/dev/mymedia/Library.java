@@ -20,7 +20,7 @@ final class Library extends SQLiteOpenHelper {
         return instance;
     }
     Library(Context c) {
-        super(c, "library.db", null, 6);
+        super(c, "library.db", null, 8);
         context = c;
         prefs = c.getSharedPreferences("library", 0);
     }
@@ -30,9 +30,15 @@ final class Library extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE copies(id TEXT PRIMARY KEY, uri TEXT NOT NULL)");
         db.execSQL("CREATE TABLE jobs(id TEXT PRIMARY KEY, tree TEXT NOT NULL, partial TEXT DEFAULT '', "
             + "error TEXT DEFAULT '')");
-        onUpgrade(db, 1, 6);
+        onUpgrade(db, 1, 8);
     }
     public void onUpgrade(SQLiteDatabase db, int old, int next) {
+        if (old < 7)
+            BookLibrary.schema(db);
+        if (old < 8) {
+            db.execSQL("ALTER TABLE book_jobs ADD COLUMN generation TEXT NOT NULL DEFAULT ''");
+            db.execSQL("ALTER TABLE book_files ADD COLUMN validator TEXT NOT NULL DEFAULT ''");
+        }
         if (old < 3) {
             Podcasts.create(db);
             db.execSQL("CREATE TABLE restore_settings(id INTEGER PRIMARY KEY,settings TEXT,video TEXT)");
@@ -115,8 +121,8 @@ final class Library extends SQLiteOpenHelper {
         }
         return list;
     }
-    String value(String sql, String id) {
-        try (Cursor c = getReadableDatabase().rawQuery(sql, new String[] {id})) {
+    String value(String sql, String... args) {
+        try (Cursor c = getReadableDatabase().rawQuery(sql, args)) {
             return c.moveToFirst() ? c.getString(0) : "";
         }
     }
@@ -161,6 +167,13 @@ final class Library extends SQLiteOpenHelper {
         return states;
     }
     List<Track> device(boolean video, Collection<String> copies) {
+        if (!video) {
+            // The folder picker may also grant the music scanner access to audiobook downloads.
+            copies = new ArrayList<>(copies);
+            try (Cursor c = getReadableDatabase().rawQuery("SELECT uri FROM book_files", null)) {
+                while (c.moveToNext()) copies.add(c.getString(0));
+            }
+        }
         if (prefs.contains(PhoneFolders.key(video)))
             return PhoneFolders.scan(this, video, copies);
         Set<String> paths = new HashSet<>(), mediaIds = new HashSet<>();

@@ -21,6 +21,7 @@ public final class MainActivity extends Activity {
                      MUTED = 0xffa8bbb3, MINT = 0xffade4c5, AMBER = 0xfff3bd84;
     Library lib;
     TravelLibrary travel;
+    BookScreen books;
     MediaHub hub;
     String videoTab = "Phone", musicFilter = "All songs";
     List<Track> serverVideos = new ArrayList<>();
@@ -83,7 +84,11 @@ public final class MainActivity extends Activity {
         covers = new Covers(lib);
         travel = new TravelLibrary(this);
         hub = new MediaHub(this);
+        books = new BookScreen(this);
         if (state != null) {
+            books.pending = state.getString("pendingBook", "");
+            books.selected = state.getString("selectedBook", "");
+            books.filter = state.getString("bookFilter", "Library");
             hub.filter = state.getString("podcastTab", "Inbox");
             hub.archived = state.getBoolean("archived");
             hub.archiveShow = state.getString("archiveShow", "");
@@ -119,6 +124,9 @@ public final class MainActivity extends Activity {
     }
     protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
+        b.putString("pendingBook", books.pending);
+        b.putString("selectedBook", books.selected);
+        b.putString("bookFilter", books.filter);
         b.putString("podcastTab", hub.filter);
         b.putParcelable("requestedFile", requestedFile);
         b.putString("requestedMime", requestedMime);
@@ -145,6 +153,7 @@ public final class MainActivity extends Activity {
         bound =
             bindService(new Intent(this, MusicService.class).setAction("local"), binding, BIND_AUTO_CREATE);
         refresh();
+        BookJobs.schedule(lib);
         PodcastJobs.schedule(lib);
         Downloads.schedule(lib);
         WatchSync.schedule(lib);
@@ -243,6 +252,10 @@ public final class MainActivity extends Activity {
     }
     protected void onActivityResult(int req, int result, Intent data) {
         super.onActivityResult(req, result, data);
+        if (req == BookScreen.FOLDER) {
+            books.folderResult(result == RESULT_OK ? data : null);
+            return;
+        }
         if (result != RESULT_OK || data == null || data.getData() == null) {
             if (req == 13)
                 travel.folderCancelled();
@@ -425,7 +438,9 @@ public final class MainActivity extends Activity {
                 offline.setTextColor(MUTED);
             }
             heading.addView(offline);
-            if (page.equals("Podcasts")) {
+            if (page.equals("Audiobooks")) {
+                headerAction(heading, R.drawable.nav_more, "Audiobook actions", books::menu);
+            } else if (page.equals("Podcasts")) {
                 headerAction(heading, R.drawable.nav_add, "Add podcast", hub::subscribe);
                 headerAction(heading, R.drawable.nav_more, "Podcast actions", hub::menu);
             } else {
@@ -472,6 +487,8 @@ public final class MainActivity extends Activity {
             settings();
         else if (page.equals("Podcasts"))
             hub.podcasts();
+        else if (page.equals("Audiobooks"))
+            books.render();
         else
             libraryPage();
         mini = col();
@@ -484,6 +501,7 @@ public final class MainActivity extends Activity {
         destination("Music", R.drawable.nav_music);
         destination("Videos", R.drawable.nav_videos);
         destination("Podcasts", R.drawable.nav_podcasts);
+        destination("Audiobooks", R.drawable.nav_books);
         destination("Settings", R.drawable.nav_settings);
         if (list != null)
             list.setSelectionFromTop(pos, top);
@@ -515,6 +533,8 @@ public final class MainActivity extends Activity {
         tab.setContentDescription(name);
         tab.setOnClickListener(v -> {
             if (name.equals(page)) return;
+            if (page.equals("Audiobooks"))
+                books.closed();
             page = name;
             if (name.equals("Videos") && videoTab.equals("Phone"))
                 offerFolders(true);
@@ -530,7 +550,7 @@ public final class MainActivity extends Activity {
         mark.setColorFilter(selected ? MINT : MUTED);
         if (selected) mark.setBackground(shape(CARD, 16));
         tab.addView(mark, dp(52), dp(27));
-        TextView text = label(name, 12, selected ? INK : MUTED, selected);
+        TextView text = label(name.equals("Audiobooks") ? "Books" : name, 12, selected ? INK : MUTED, selected);
         text.setGravity(Gravity.CENTER);
         tab.addView(text);
         weight(bottom, tab);
@@ -1095,6 +1115,7 @@ public final class MainActivity extends Activity {
     void offline() {
         boolean on = !lib.offline();
         lib.prefs.edit().putBoolean("offline", on).commit();
+        BookJobs.schedule(lib);
         PodcastJobs.schedule(lib);
         if (on) {
             Downloads.suspend(lib);
@@ -1369,7 +1390,7 @@ public final class MainActivity extends Activity {
         pad(row, 12, 5);
         row.setBackgroundColor(CARD);
         LinearLayout words = col();
-        TextView name = label(t.title, 15, INK, true);
+        TextView name = label(music.reading ? t.album : t.title, 15, INK, true);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
         words.addView(name);
@@ -1377,12 +1398,23 @@ public final class MainActivity extends Activity {
         artist.setSingleLine(true);
         words.addView(artist);
         weight(row, words);
-        row.setOnClickListener(v -> playerDialog());
+        row.setOnClickListener(v -> {
+            if (music != null && music.reading)
+                books.player();
+            else
+                playerDialog();
+        });
         row.addView(action(
-            music.player.getPlayWhenReady() ? "Ⅱ" : "▶", "Play or pause", () -> music.toggle(), false));
-        row.addView(action("›|", music.spoken ? "Next episode" : "Next song", () -> music.player.seekToNextMediaItem(), false));
+            music.player.getPlayWhenReady() && music.player.getPlaybackState() != Player.STATE_ENDED ? "Ⅱ"
+                                                                                                     : "▶",
+            "Play or pause", () -> music.toggle(), false));
+        row.addView(action("›|",
+            music.reading      ? "Next audiobook part"
+                : music.spoken ? "Next episode"
+                               : "Next song",
+            () -> music.player.seekToNextMediaItem(), false));
         mini.addView(row);
-        mini.addView(new PlaybackScrubber(this, music.player), -1, -2);
+        mini.addView(new PlaybackScrubber(this, music.player, music.reading ? music : null), -1, -2);
     }
     void queueDialog() {
         if (music != null && music.spoken) {
@@ -1434,7 +1466,12 @@ public final class MainActivity extends Activity {
         TextView toggle = action("Play", "Play or pause", () -> music.toggle(), true);
         weight(buttons, toggle);
         gap(buttons, 5);
-        weight(buttons, action("›|", music.spoken ? "Next episode" : "Next song", () -> music.player.seekToNextMediaItem(), false));
+        weight(buttons,
+            action("›|",
+                music.reading      ? "Next audiobook part"
+                    : music.spoken ? "Next episode"
+                                   : "Next song",
+                () -> music.player.seekToNextMediaItem(), false));
         AlertDialog.Builder playerWindow = new AlertDialog.Builder(this).setView(panel)
                                  .setPositiveButton("Queue", (d, w) -> queueDialog())
                                  .setNegativeButton("Close", null);
@@ -1494,6 +1531,8 @@ public final class MainActivity extends Activity {
     }
     @Override
     public void onBackPressed() {
+        if (page.equals("Audiobooks") && books.back())
+            return;
         if (page.equals("Podcasts") && hub.back()) return;
         if (!detail.isEmpty() || !search.isEmpty()) {
             detail = "";

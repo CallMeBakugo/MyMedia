@@ -35,8 +35,12 @@ final class Listening implements Player.Listener {
             if (cut >= 0)
                 item = item.substring(cut + 1);
         } else
-            kind = item.startsWith("pod:") ? "Podcasts" : "Music";
+            kind = item.startsWith("abs:") ? "Audiobooks" : item.startsWith("pod:") ? "Podcasts" : "Music";
         title = Objects.toString(current.mediaMetadata.title, "");
+        if (kind.equals("Audiobooks")) {
+            item = item.substring(0, item.lastIndexOf(':'));
+            title = Objects.toString(current.mediaMetadata.albumTitle, title);
+        }
         start = SystemClock.elapsedRealtime();
         handler.postDelayed(tick, 30000);
     }

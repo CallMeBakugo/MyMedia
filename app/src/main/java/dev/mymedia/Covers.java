@@ -25,7 +25,8 @@ final class Covers {
     void show(ImageView target, Track track) {
         String key = (track.remote() ? lib.scope() : "device") + track.image;
         target.setTag(key);
-        target.setImageResource(R.drawable.record);
+        boolean book = track.id.startsWith("abs:");
+        target.setImageResource(book ? R.drawable.nav_books : R.drawable.record);
         if (track.image.isEmpty())
             return;
         Bitmap known = cache.get(key);
@@ -36,7 +37,7 @@ final class Covers {
         pool.execute(() -> {
             try {
                 Bitmap art = cache.get(key);
-                if (art == null && !track.remote()) {
+                if (art == null && !book && !track.remote()) {
                     art = lib.context.getContentResolver().loadThumbnail(
                         Uri.parse(track.uri), new Size(112, 112), null);
                 } else if (art == null) {
@@ -46,9 +47,17 @@ final class Covers {
                         new File(dir, UUID.nameUUIDFromBytes(key.getBytes("UTF-8")).toString() + ".jpg");
                     if (file.exists())
                         art = BitmapFactory.decodeFile(file.getPath());
-                    if (art == null && !lib.offline() && track.id.startsWith("jf:" + lib.scope() + ":")) {
-                        HttpURLConnection c = new Jellyfin(lib).connection("/Items/" + Uri.encode(track.image)
-                            + "/Images/Primary?maxWidth=200&maxHeight=200&quality=82");
+                    if (art == null && !lib.offline()
+                        && (book || track.id.startsWith("jf:" + lib.scope() + ":"))) {
+                        ShelfApi shelf = new ShelfApi(lib);
+                        if (book && !track.id.startsWith("abs:" + shelf.scope + ":"))
+                            return;
+                        HttpURLConnection c = book
+                            ? shelf.request(
+                                  "/api/items/" + BookLibrary.remote(track.image) + "/cover?width=200", "GET",
+                                  null, null)
+                            : new Jellyfin(lib).connection("/Items/" + Uri.encode(track.image)
+                                  + "/Images/Primary?maxWidth=200&maxHeight=200&quality=82");
                         try {
                             Jellyfin.check(c);
                             try (InputStream in = c.getInputStream()) {

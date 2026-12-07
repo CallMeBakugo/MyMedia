@@ -51,6 +51,21 @@ final class TrackSource implements DataSource {
             conn = pod.audio(id, range);
             return startNetwork(spec);
         }
+        if ("book".equals(uri.getHost()) && id != null) {
+            BookLibrary books = new BookLibrary(lib);
+            if (!id.startsWith("abs:" + books.api.scope + ":"))
+                throw new IOException("Wrong audiobook account.");
+            String copy = books.copy(id);
+            if (lib.readable(copy)) {
+                uri = Uri.parse(copy);
+                return local.open(spec.withUri(uri));
+            }
+            String range = spec.position == 0 && spec.length == C.LENGTH_UNSET ? null
+                                                                               : "bytes=" + spec.position + "-"
+                    + (spec.length == C.LENGTH_UNSET ? "" : spec.position + spec.length - 1);
+            conn = books.api.file(id, false, range);
+            return startNetwork(spec);
+        }
         String saved = lib.saved(id);
         boolean caption = "caption".equals(uri.getHost());
         if (!caption && lib.readable(saved)) {

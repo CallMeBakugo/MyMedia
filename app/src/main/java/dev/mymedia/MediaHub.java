@@ -497,7 +497,7 @@ final class MediaHub {
             new PodcastQueue(a).show();
             return;
         }
-        List<Track> q = a.music.spoken ? a.music.stored(false) : a.music.queue;
+        List<Track> q = a.music.spoken || a.music.reading ? a.music.stored(false) : a.music.queue;
         if (q.isEmpty()) {
             a.toast("Music queue is empty.");
             return;
@@ -651,10 +651,30 @@ final class MediaHub {
                         pending++;
                 }
             }
+            BookLibrary books = new BookLibrary(lib);
+            int audiobooks = 0;
+            for (BookLibrary.Book book : books.list()) {
+                if (books.ready(book))
+                    audiobooks++;
+                else if (!lib.value("SELECT id FROM book_files WHERE book=? LIMIT 1", book.id()).isEmpty()
+                    && lib.value("SELECT id FROM book_jobs WHERE id=?", book.id()).isEmpty())
+                    missing++;
+            }
+            try (Cursor c = books.db.rawQuery(
+                     "SELECT error FROM book_jobs j JOIN books b ON j.id=b.id WHERE b.scope=?",
+                     new String[] {books.api.scope})) {
+                while (c.moveToNext()) {
+                    if (c.getString(0).isEmpty())
+                        pending++;
+                    else
+                        failed++;
+                }
+            }
             String result = quantity(songs, "song", "songs") + "\n"
                 + quantity(podcasts, "podcast episode", "podcast episodes") + "\n"
-                + quantity(movies, "movie", "movies") + "\n" + quantity(tv, "TV episode", "TV episodes")
-                + "\n" + quantity(local, "local video", "local videos") + "\n\n" + pending
+                + quantity(audiobooks, "audiobook", "audiobooks") + "\n" + quantity(movies, "movie", "movies")
+                + "\n" + quantity(tv, "TV episode", "TV episodes") + "\n"
+                + quantity(local, "local video", "local videos") + "\n\n" + pending
                 + " queued or downloading · " + failed + " failed · " + missing
                 + " missing copies or subtitles"
                 + (a.permitted(false) ? "" : "\nAllow music access in Settings to include local songs.")

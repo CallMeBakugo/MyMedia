@@ -10,6 +10,7 @@ import androidx.media3.common.Player;
 
 final class PlaybackScrubber extends LinearLayout {
     private final Player player;
+    private final MusicService book;
     private final SeekBar bar;
     private final TextView elapsed, duration;
     private boolean dragging;
@@ -17,7 +18,11 @@ final class PlaybackScrubber extends LinearLayout {
     private final Runnable tick = this::update;
 
     PlaybackScrubber(Context context, Player player) {
+        this(context, player, null);
+    }
+    PlaybackScrubber(Context context, Player player, MusicService book) {
         super(context);
+        this.book = book;
         this.player = player;
         float density = getResources().getDisplayMetrics().density;
         int inset = Math.round(12 * density);
@@ -40,16 +45,16 @@ final class PlaybackScrubber extends LinearLayout {
                 held = id();
             }
             public void onProgressChanged(SeekBar bar, int progress, boolean user) {
-                if (user && player.getDuration() > 0) {
-                    long target = player.getDuration() * progress / bar.getMax();
-                    showTime(target, player.getDuration());
+                if (user && length() > 0) {
+                    long target = length() * progress / bar.getMax();
+                    showTime(target, length());
                     if (!dragging && player.isCurrentMediaItemSeekable())
-                        player.seekTo(target);
+                        seek(target);
                 }
             }
             public void onStopTrackingTouch(SeekBar bar) {
-                if (held.equals(id()) && player.isCurrentMediaItemSeekable() && player.getDuration() > 0)
-                    player.seekTo(player.getDuration() * bar.getProgress() / bar.getMax());
+                if (held.equals(id()) && player.isCurrentMediaItemSeekable() && length() > 0)
+                    seek(length() * bar.getProgress() / bar.getMax());
                 dragging = false;
                 update();
             }
@@ -64,7 +69,18 @@ final class PlaybackScrubber extends LinearLayout {
         text.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         return text;
     }
+    private long length() {
+        return book == null ? player.getDuration() : book.bookDuration();
+    }
+    private void seek(long ms) {
+        if (book == null)
+            player.seekTo(ms);
+        else
+            book.seekBook(ms);
+    }
     private String id() {
+        if (book != null && book.current() != null)
+            return book.current().albumId;
         return player.getCurrentMediaItem() == null ? "" : player.getCurrentMediaItem().mediaId;
     }
     private void showTime(long position, long total) {
@@ -82,7 +98,7 @@ final class PlaybackScrubber extends LinearLayout {
         removeCallbacks(tick);
         if (!isShown() || !isAttachedToWindow())
             return;
-        long total = player.getDuration(), pos = player.getCurrentPosition();
+        long total = length(), pos = book == null ? player.getCurrentPosition() : book.bookPosition();
         bar.setEnabled(total > 0 && player.isCurrentMediaItemSeekable());
         if (!dragging) {
             bar.setProgress(total > 0 ? (int) (bar.getMax() * pos / total) : 0);

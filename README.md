@@ -2,11 +2,11 @@
 
 # MyMedia
 
-Keep a gym playlist and a few episodes on your phone, then stream the rest of your Jellyfin library at home. MyMedia plays local files, Jellyfin music and video, and podcasts. Download the originals you want for a trip, play them in airplane mode, and remove the phone copies when you need the space.
+Keep a gym playlist and a few episodes on your phone, then stream the rest of your Jellyfin library at home. MyMedia plays local files, Jellyfin music and video, podcasts, and audiobooks from Audiobookshelf. Download the originals you want for a trip, play them in airplane mode, and remove the phone copies when you need the space.
 
 Runs on GrapheneOS and Android 11 or newer. Download the signed APK from [GitHub Releases](https://github.com/CallMeBakugo/MyMedia/releases/latest), or paste `https://github.com/CallMeBakugo/MyMedia` into **Add App** in Obtainium to receive updates.
 
-**On phone** shows what you can play locally. **Offline** also pauses downloads and limits playback to available files. Before you leave, open **Settings → Ready for travel** to check music, movies, subtitles and podcast episodes.
+**On phone** shows what you can play locally. **Offline** also pauses downloads and limits playback to available files. Before you leave, open **Settings → Ready for travel** to check music, movies, subtitles, podcast episodes and audiobooks.
 
 ## First launch
 
@@ -48,6 +48,16 @@ Use a title’s **⋯ → Download** to save it. The first video download opens 
 
 Music and video playback run in Android foreground media services with media controls. Leaving the app or locking the screen during playback keeps the audio playing. Active streams request the appropriate CPU and Wi-Fi wake mode. Use **Library** or Back to keep the video in the library’s mini player. Drag its progress bar to seek, tap its title to return to the picture, or use **×** to stop. System audio focus, unplugging headphones, explicit pause, and force-stop retain their normal behavior.
 
+## Audiobooks
+
+Open **Books → Connect Audiobookshelf**. Enter the HTTPS address you use to reach your server, including its base path if it has one, and sign in with your Audiobookshelf username and password. A Docker installation works through the same address. The certificate must be trusted by Android. Each account sees the audiobooks in the libraries it can access.
+
+Select a title to **Listen** or **Resume**. The mini player shows your place across the whole book, including books split across files. Tap the title for chapter navigation and skip controls. **In progress** lists unfinished books you have started. Finishing playback marks a book finished. The book details also let you mark it finished or unplayed yourself.
+
+Choose **Download book** and select a folder on the phone. Your Audiobookshelf account needs download permission. Under **Books → ⋯ → Choose download folder** you can change where future downloads go. **Downloads** shows saved books and pending transfers. Playback prefers the local copy. Use **Offline** to restrict playback to files on the phone. **Remove download** frees the space and preserves the book and its bookmark.
+
+MyMedia records your position locally when you pause or seek and during playback. Pending progress syncs when the phone is online and Android allows the network job. Opening Books checks your library. **Books → ⋯ → Refresh and sync** checks again for changes from another device. When the phone and server both have edits, the newer bookmark wins.
+
 ## Podcasts and travel
 
 Open **Podcasts → +** to subscribe to an HTTPS RSS or Atom audio feed. For Patreon creators who offer private RSS, copy the personal link from the creator’s membership page. Feeds using HTTP Basic authentication have optional username and password fields. Subscription refresh runs roughly every four hours when Android permits it. **Podcasts → ⋯ → Refresh now** checks immediately while online. **Shows** displays each feed’s last check or error.
@@ -62,7 +72,7 @@ Inbox and Downloads show each episode’s full runtime beside the show name when
 
 Tap **Show notes** in the podcast player or in any episode’s menu. Notes are saved when the feed refreshes and can be read offline. Links and **Episode website** open in your preferred app.
 
-**Settings → Ready for travel** checks accessible local music and video, Jellyfin copies and their selected subtitle files, and downloaded podcast episodes. It lists incomplete jobs and missing copies. The check works in airplane mode.
+**Settings → Ready for travel** checks accessible local music and video, Jellyfin copies and their selected subtitle files, downloaded podcast episodes and complete audiobooks. It lists incomplete jobs and missing copies. The check works in airplane mode.
 
 Use **Podcasts → ⋯ → Clear inbox** to dismiss all current inbox entries. To stop following a show, open **Podcasts → Shows**, select it, and tap **Unsubscribe**. Existing files, queue entries and listening history remain available. Add the feed again to resume updates.
 
@@ -74,7 +84,7 @@ Use **Podcasts → ⋯ → Import database** with the SQLite database from Anten
 
 Enable **GPodderSync** on your Nextcloud server and generate an app password under Nextcloud’s personal security settings. In **MyMedia → Settings → Nextcloud GPodderSync**, enter the HTTPS base address (including any Nextcloud installation subpath), username and app password. MyMedia exchanges subscriptions, played status and resume positions on connection, on **Sync now**, and roughly hourly when Android allows network jobs. Private feed URLs are included. Audio downloads, queue order and listening-time statistics are device-local. Reconnect the account when moving phones. [GPodderSync API](https://github.com/thrillfall/nextcloud-gpodder#api)
 
-**Settings → Back up MyMedia** exports a passphrase-encrypted file through Android’s document picker. It includes settings, queues, cached Jellyfin metadata, watch and listening history, daily streaks, subscriptions, and private podcast feed access. Keep the file and passphrase for **Restore MyMedia** on another install. Restore merges library history and reinstates saved preferences and queues. On a new phone sign in to Jellyfin, grant media access, choose folders and download desired copies again. Media files and Android folder permissions stay on their original device.
+**Settings → Back up MyMedia** exports a passphrase-encrypted file through Android’s document picker. It includes settings, queues, cached Jellyfin and Audiobookshelf metadata, audiobook bookmarks, watch and listening history, daily streaks, subscriptions, and private podcast feed access. Keep the file and passphrase for **Restore MyMedia** on another install. Restore merges library history and reinstates saved preferences and queues. On a new phone reconnect your servers, grant media access, choose folders and download desired copies again. Media files and Android folder permissions stay on their original device.
 
 ## Build
 

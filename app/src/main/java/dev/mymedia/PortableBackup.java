@@ -15,10 +15,12 @@ import org.json.*;
 
 final class PortableBackup {
     static final byte[] MAGIC = {'M', 'y', 'M', 'e', 'd', 'i', 'a', 1};
-    static final String[] TABLES = {"feeds", "episodes", "listening", "imported_time", "watch", "tracks"};
+    static final String[] TABLES = {
+        "feeds", "episodes", "listening", "imported_time", "watch", "tracks", "books", "book_progress"};
     static final String[] COLUMNS = {"id,url,title,automatic,checked,login,password,subscribed",
         "id,feed,title,url,published,inbox,played,position,notes,website,guid,total", "day,kind,item,title,ms",
-        "item,month,title,ms", "id,scope,position,played,stamp,dirty", "id,scope,data,video"};
+        "item,month,title,ms", "id,scope,position,played,stamp,dirty", "id,scope,data,video",
+        "id,scope,title,author,length,visible,parts,chapters", "id,pos,finished,stamp,dirty"};
     static Cipher cipher(char[] pass, byte[] salt, byte[] nonce, int mode) throws Exception {
         PBEKeySpec spec = new PBEKeySpec(pass, salt, 210000, 256);
         try {
@@ -241,6 +243,10 @@ final class PortableBackup {
                                     + "position=CASE WHEN MAX(played,excluded.played)=1 THEN 0 WHEN "
                                     + "position>0 "
                                     + "THEN position ELSE excluded.position END";
+                            case "books" -> "NOTHING";
+                            case "book_progress" ->
+                                "UPDATE SET pos=excluded.pos,finished=excluded.finished,stamp=excluded.stamp,"
+                                    + "dirty=excluded.dirty WHERE excluded.stamp>stamp";
                             case "watch" ->
                                 "UPDATE SET "
                                     + "position=excluded.position,played=excluded.played,stamp=excluded."
@@ -274,7 +280,10 @@ final class PortableBackup {
                         r.endArray();
                     }
                     r.endObject();
-                    if (found.size() != TABLES.length + 2 || settings == null || video == null)
+                    if (!(found.size() == TABLES.length + 2
+                            || found.size() == TABLES.length && !found.contains("books")
+                                && !found.contains("book_progress"))
+                        || settings == null || video == null)
                         throw new IOException("Incomplete backup.");
                     db.execSQL("UPDATE episodes SET inbox=0,wanted=CASE WHEN wanted=1 THEN 0 ELSE wanted END,"
                         + "error=CASE WHEN wanted=1 THEN '' ELSE error END WHERE feed IN "

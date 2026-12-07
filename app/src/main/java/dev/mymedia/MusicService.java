@@ -27,7 +27,55 @@ public final class MusicService extends MediaSessionService {
     Library lib;
     Listening listening;
     Podcasts pods;
-    boolean spoken, changing;
+    boolean spoken, changing, reading;
+    private long lastBookPosition = -1;
+    private boolean lastBookFinished;
+    long bookDuration() {
+        long ms = 0;
+        for (Track t : queue) ms += t.duration;
+        return ms;
+    }
+    long bookPosition() {
+        long ms = Math.max(0, player.getCurrentPosition());
+        for (int i = 0; i < Math.min(queue.size(), player.getCurrentMediaItemIndex()); i++)
+            ms += queue.get(i).duration;
+        return ms;
+    }
+    private static int partAt(List<Track> parts, long position) {
+        int i = 0;
+        while (i + 1 < parts.size() && position >= parts.get(i).duration) position -= parts.get(i++).duration;
+        return i;
+    }
+    void seekBook(long position) {
+        if (!reading || queue.isEmpty())
+            return;
+        int i = partAt(queue, position);
+        for (int n = 0; n < i; n++) position -= queue.get(n).duration;
+        player.seekTo(i, Math.max(0, Math.min(position, queue.get(i).duration)));
+    }
+    void playBook(BookLibrary.Book book, long pos, boolean play) throws org.json.JSONException {
+        List<Track> parts = new BookLibrary(lib).tracks(book);
+        if (parts.isEmpty())
+            return;
+        if (play) {
+            savePosition();
+            player.pause();
+        }
+        changing = true;
+        try {
+            reading = true;
+            spoken = false;
+            lib.prefs.edit().putString("activeBook", book.id()).putBoolean("spoken", false).apply();
+            int index = partAt(parts, pos);
+            long offset = pos;
+            for (int i = 0; i < index; i++) offset -= parts.get(i).duration;
+            lastBookPosition = pos;
+            lastBookFinished = book.finished() && !play;
+            setQueue(parts, index, offset, play);
+        } finally {
+            changing = false;
+        }
+    }
     static volatile String playingPodcast = "";
     String slot(String key) {
         return spoken ? "pod." + key : key;
@@ -42,7 +90,7 @@ public final class MusicService extends MediaSessionService {
         return list;
     }
     void switchQueue(boolean podcasts) {
-        if (spoken == podcasts)
+        if (!reading && spoken == podcasts)
             return;
         savePosition();
         player.pause();
@@ -50,6 +98,8 @@ public final class MusicService extends MediaSessionService {
         try {
             player.clearMediaItems();
             queue.clear();
+            reading = false;
+            lib.prefs.edit().remove("activeBook").apply();
             spoken = podcasts;
             lib.prefs.edit().putBoolean("spoken", spoken).apply();
             restoreQueue();
@@ -70,6 +120,18 @@ public final class MusicService extends MediaSessionService {
         }
     }
     void restoreQueue() {
+        String bookId = lib.prefs.getString("activeBook", "");
+        if (!bookId.isEmpty()) {
+            BookLibrary.Book book = new BookLibrary(lib).book(bookId);
+            if (book != null)
+                try {
+                    playBook(book, book.position(), false);
+                    return;
+                } catch (org.json.JSONException ignored) {
+                }
+            lib.prefs.edit().remove("activeBook").apply();
+        }
+        reading = false;
         List<Track> list = stored(spoken);
         if (list.isEmpty())
             return;
@@ -172,6 +234,24 @@ public final class MusicService extends MediaSessionService {
     private final android.content.BroadcastReceiver downloadsChanged = new android.content.BroadcastReceiver() {
         public void onReceive(android.content.Context context, Intent intent) {
             reconcileDownloads();
+            if (reading && (!player.getPlayWhenReady() || player.getPlaybackState() == Player.STATE_ENDED)
+                && current() != null) {
+                BookLibrary books = new BookLibrary(lib);
+                BookLibrary.Book book = books.book(current().albumId);
+                if (book != null
+                    && "0".equals(lib.value("SELECT dirty FROM book_progress WHERE id=?", book.id()))
+                    && (book.position() != lastBookPosition || book.finished() != lastBookFinished)) {
+                    changing = true;
+                    try {
+                        player.pause();
+                        seekBook(book.position());
+                        lastBookPosition = book.position();
+                        lastBookFinished = book.finished();
+                    } finally {
+                        changing = false;
+                    }
+                }
+            }
             if (spoken && !player.getPlayWhenReady() && current() != null) {
                 String pos = lib.value(
                     "SELECT position FROM episodes WHERE syncDirty=0 AND syncStamp>0 AND played=0 AND id=?",
@@ -276,6 +356,8 @@ public final class MusicService extends MediaSessionService {
                 savePosition();
             }
             public void onPlaybackStateChanged(int state) {
+                if (reading && state == Player.STATE_ENDED)
+                    savePosition();
                 if (!changing && spoken && state == Player.STATE_ENDED && current() != null)
                     finishEpisode(current().id);
             }
@@ -310,7 +392,8 @@ public final class MusicService extends MediaSessionService {
         Track t = current();
         player.setWakeMode(t != null
                     && (t.remote() && !lib.readable(lib.saved(t.id))
-                        || t.id.startsWith("pod:") && !pods.ready(t.id))
+                        || t.id.startsWith("pod:") && !pods.ready(t.id)
+                        || reading && !lib.readable(new BookLibrary(lib).copy(t.id)))
                     && !lib.offline()
                 ? C.WAKE_MODE_NETWORK
                 : C.WAKE_MODE_LOCAL);
@@ -347,7 +430,7 @@ public final class MusicService extends MediaSessionService {
         return new MediaItem.Builder().setMediaId(t.id).setUri(uri).setMediaMetadata(md.build()).build();
     }
     private void persistQueue() {
-        if (!spoken)
+        if (!reading && !spoken)
             lib.prefs.edit().putString("queue", encodeQueue(queue)).apply();
     }
     private static String encodeQueue(List<Track> tracks) {
@@ -389,7 +472,7 @@ public final class MusicService extends MediaSessionService {
             savePodcasts(all);
             return;
         }
-        if (spoken) {
+        if (spoken || reading) {
             List<Track> other = stored(false);
             int at =
                 next ? Math.min(other.size(), Math.max(0, lib.prefs.getInt("current", 0) + 1)) : other.size();
@@ -422,6 +505,17 @@ public final class MusicService extends MediaSessionService {
         Track current = current();
         if (current == null)
             return;
+        if (reading) {
+            boolean play = player.getPlayWhenReady();
+            savePosition();
+            player.pause();
+            player.stop();
+            if (play && lib.readable(new BookLibrary(lib).copy(current.id))) {
+                player.prepare();
+                player.play();
+            }
+            return;
+        }
         if (spoken) {
             // Keep the podcast queue intact when switching networks.
             boolean play = player.getPlayWhenReady();
@@ -452,7 +546,7 @@ public final class MusicService extends MediaSessionService {
             setQueue(keep, Math.max(0, index), pos, play);
     }
     void clearMusicQueue() {
-        if (spoken)
+        if (spoken || reading)
             lib.prefs.edit().remove("queue").remove("current").remove("position").apply();
         else
             clear();
@@ -467,6 +561,18 @@ public final class MusicService extends MediaSessionService {
         if (changing || current() == null || player.getCurrentMediaItem() == null
             || !current().id.equals(player.getCurrentMediaItem().mediaId))
             return;
+        if (reading) {
+            long pos = bookPosition();
+            boolean done = player.getPlaybackState() == Player.STATE_ENDED
+                || lastBookFinished && pos == lastBookPosition && !player.getPlayWhenReady();
+            if (player.getPlaybackState() != Player.STATE_IDLE
+                && (pos != lastBookPosition || done != lastBookFinished)) {
+                new BookLibrary(lib).record(current().albumId, pos, done);
+                lastBookPosition = pos;
+                lastBookFinished = done;
+            }
+            return;
+        }
         if (spoken && player.getDuration() > 0)
             pods.db.execSQL("UPDATE episodes SET total=? WHERE id=? AND total<>?",
                 new Object[] {player.getDuration() / 1000, current().id, player.getDuration() / 1000});
