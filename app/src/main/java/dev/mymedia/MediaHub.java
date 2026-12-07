@@ -319,7 +319,12 @@ final class MediaHub {
         new AlertDialog.Builder(a)
             .setTitle("Nextcloud GPodderSync")
             .setMessage(g.user + " · " + g.base + "\n"
-                + g.account.getString("error", "Subscriptions and playback progress sync hourly while online."))
+                + g.account.getString("error",
+                    g.account.getLong("last", 0) > 0
+                        ? "Last synced "
+                            + java.text.DateFormat.getDateTimeInstance().format(
+                                new Date(g.account.getLong("last", 0)))
+                        : "Subscriptions and playback progress sync hourly while online."))
             .setPositiveButton("Sync now", (d, w) -> cloudSync())
             .setNeutralButton("Account", (d, w) -> cloudAccount(g))
             .setNegativeButton("Close", null)
@@ -527,13 +532,31 @@ final class MediaHub {
         } else if (pod.ready(id)) {
             a.toast("Already downloaded.");
         } else {
-            ContentValues request = new ContentValues();
-            request.put("wanted", 2);
-            request.put("error", "");
-            int changed = pod.db.update("episodes", request, "id=? AND (wanted<>2 OR error<>'')", new String[] {id});
-            a.toast(changed == 0 ? "Already queued for download." : lib.offline()
-                ? "Queued for when offline mode is off." : "Queued for download.");
+            if ("2".equals(lib.value("SELECT wanted FROM episodes WHERE id=? AND error=''", id))) {
+                a.toast("Already queued for download.");
+                return;
+            }
+            DownloadPrompt.show(a, pod.episode(id).title, () -> {
+                DownloadPrompt.Size size = new DownloadPrompt.Size();
+                size.add(pod.downloadSize(id));
+                return size;
+            }, () -> queueEpisode(id));
+            return;
         }
+        PodcastJobs.schedule(lib);
+        redraw();
+    }
+    private void queueEpisode(String id) {
+        if (pod.ready(id))
+            return;
+        ContentValues request = new ContentValues();
+        request.put("wanted", 2);
+        request.put("error", "");
+        int changed =
+            pod.db.update("episodes", request, "id=? AND (wanted<>2 OR error<>'')", new String[] {id});
+        a.toast(changed == 0    ? "Already queued for download."
+                : lib.offline() ? "Queued for when offline mode is off."
+                                : "Queued for download.");
         PodcastJobs.schedule(lib);
         redraw();
     }

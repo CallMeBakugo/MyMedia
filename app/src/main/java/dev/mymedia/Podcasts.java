@@ -102,6 +102,10 @@ final class Podcasts {
         }
     }
     HttpURLConnection connect(String feed, String address, String range) throws IOException {
+        return connect(feed, address, range, "GET");
+    }
+    private HttpURLConnection connect(String feed, String address, String range, String method)
+        throws IOException {
         String[] auth;
         try (Cursor c = db.rawQuery("SELECT url,login,password FROM feeds WHERE id=?", new String[] {feed})) {
             if (!c.moveToFirst())
@@ -113,6 +117,7 @@ final class Podcasts {
             if (lib.offline() || Thread.currentThread().isInterrupted())
                 throw new InterruptedIOException();
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod(method);
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(18000);
@@ -150,7 +155,7 @@ final class Podcasts {
     static final class Entry {
         String title = "", url = "", guid = "", notes = "", website = "";
         int notesRank;
-        long date, durationSeconds;
+        long date, durationSeconds, bytes;
     }
     static final class Feed {
         String title = "";
@@ -248,6 +253,10 @@ final class Podcasts {
                     if (raw != null && e.url.isEmpty())
                         try {
                             e.url = https(new URL(base, raw).toString()).toString();
+                            try {
+                                e.bytes = Math.max(0, Long.parseLong(p.getAttributeValue(null, "length")));
+                            } catch (NumberFormatException ignored) {
+                            }
                         } catch (IOException ignored) {
                         }
                 }
@@ -299,10 +308,14 @@ final class Podcasts {
                         + "VALUES(?,?,?,?,?,?,?)",
                     new Object[] {key, id, e.title, e.url, e.date, inbox, auto ? inbox : 0});
                 db.execSQL("UPDATE episodes SET "
-                        + "title=?,url=?,published=?,guid=COALESCE(NULLIF(?,''),guid),notes=COALESCE(NULLIF("
+                        + "bytes=CASE WHEN ?>0 THEN ? WHEN url=? THEN bytes ELSE 0 "
+                        + "END,title=?,url=?,published=?,guid=COALESCE(NULLIF(?,''),guid),notes=COALESCE("
+                        + "NULLIF("
                         + "?,''),notes),"
-                        + "website=COALESCE(NULLIF(?,''),website),total=CASE WHEN total<=1 AND ?>0 THEN ? ELSE total END WHERE id=?",
-                    new Object[] {e.title, e.url, e.date, e.guid, e.notes, e.website, e.durationSeconds, e.durationSeconds, key});
+                        + "website=COALESCE(NULLIF(?,''),website),total=CASE WHEN total<=1 AND ?>0 THEN ? ELSE "
+                        + "total END WHERE id=?",
+                    new Object[] {e.bytes, e.bytes, e.url, e.title, e.url, e.date, e.guid, e.notes, e.website,
+                        e.durationSeconds, e.durationSeconds, key});
                 count++;
             }
             db.execSQL("UPDATE feeds SET title=?,checked=?,error='' WHERE id=?",
@@ -378,6 +391,25 @@ final class Podcasts {
             t.artist = c.getString(1);
             t.resumeMs = c.getLong(2);
             return t;
+        }
+    }
+    long downloadSize(String id) throws IOException {
+        try (Cursor c = db.rawQuery("SELECT bytes,feed,url FROM episodes WHERE id=?", new String[] {id})) {
+            if (!c.moveToFirst())
+                return -1;
+            long bytes = c.getLong(0);
+            if (bytes > 0 || lib.offline())
+                return bytes;
+            HttpURLConnection head = connect(c.getString(1), c.getString(2), null, "HEAD");
+            try {
+                bytes = head.getResponseCode() == 200 ? head.getContentLengthLong() : -1;
+                if (bytes > 0)
+                    db.execSQL("UPDATE episodes SET bytes=? WHERE id=? AND url=? AND bytes=0",
+                        new Object[] {bytes, id, c.getString(2)});
+                return bytes;
+            } finally {
+                head.disconnect();
+            }
         }
     }
     HttpURLConnection audio(String id, String range) throws IOException {

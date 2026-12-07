@@ -12,7 +12,6 @@ import org.json.*;
 final class TravelLibrary {
     private final MainActivity a;
     private final Library lib;
-    private List<Track> waitingForFolder;
     private boolean loading;
     String availability = "All titles";
     static final Comparator<Track> ORDER =
@@ -274,16 +273,6 @@ final class TravelLibrary {
                                   "com.android.externalstorage.documents", "primary:Movies"));
         a.startActivityForResult(pick, 13);
     }
-    void folderCancelled() {
-        waitingForFolder = null;
-    }
-    void folderReady() {
-        if (waitingForFolder != null) {
-            List<Track> list = waitingForFolder;
-            waitingForFolder = null;
-            download(list);
-        }
-    }
     void download(List<Track> candidates) {
         List<Track> items = new ArrayList<>();
         for (Track t : candidates)
@@ -293,19 +282,8 @@ final class TravelLibrary {
             a.toast("These titles are already downloaded or queued.");
             return;
         }
-        String tree = lib.prefs.getString("videoTree", "");
-        if (tree.isEmpty()) {
-            waitingForFolder = items;
-            folder();
-            return;
-        }
-        long bytes = 0, max = 0;
-        boolean known = true;
         Set<String> labels = new LinkedHashSet<>();
         for (Track t : items) {
-            bytes += t.bytes;
-            max = Math.max(max, t.bytes);
-            known &= t.bytes > 0;
             for (int i = 0; i < t.captions.length(); i++)
                 labels.add(t.captions.optJSONObject(i).optString("label"));
         }
@@ -313,47 +291,76 @@ final class TravelLibrary {
         String[] choices = labels.toArray(new String[0]);
         LinearLayout panel = a.col();
         a.pad(panel, 16, 6);
-        panel.addView(a.label((known ? Formatter.formatFileSize(a, bytes) : "Size unavailable") + " · "
-                + a.folderLabel("videoTree"),
-            15, MainActivity.INK, true));
-        if (known)
-            panel.addView(a.label(
-                "Allow " + Formatter.formatFileSize(a, max) + " extra temporary space during transfer.", 13,
-                MainActivity.MUTED, false));
+        TextView extra = a.label("", 13, MainActivity.MUTED, false);
+        panel.addView(extra);
         if (choices.length > 0)
             panel.addView(a.label("Include external subtitles", 14, MainActivity.MINT, true));
+        List<CheckBox> boxes = new ArrayList<>();
         for (String choice : choices) {
             CheckBox box = new CheckBox(a);
             box.setText(choice);
             panel.addView(box);
-            box.setOnCheckedChangeListener((v, on) -> {
-                if (on)
-                    chosen.add(choice);
-                else
-                    chosen.remove(choice);
-            });
+            boxes.add(box);
         }
-        ScrollView scroll = new ScrollView(a);
-        scroll.addView(panel);
-        new AlertDialog.Builder(a)
-            .setTitle("Download "
-                + (items.size() == 1 ? items.get(0).episodeName() : items.size() + " episodes") + "?")
-            .setView(scroll)
-            .setPositiveButton("Download",
-                (d, w) -> {
-                    Map<String, JSONArray> selection = new HashMap<>();
-                    for (Track t : items) {
-                        JSONArray caps = new JSONArray();
-                        for (int i = 0; i < t.captions.length(); i++) {
-                            JSONObject c = t.captions.optJSONObject(i);
-                            if (chosen.contains(c.optString("label")))
-                                caps.put(c);
+        Jellyfin api = new Jellyfin(lib);
+        Map<String, DownloadPrompt.Size> sidecars = new HashMap<>();
+        DownloadPrompt.show(a, items.size() == 1 ? items.get(0).episodeName() : items.size() + " episodes",
+            panel,
+            ()
+                -> {
+                DownloadPrompt.Size media = api.downloadSize(items);
+                for (Track t : items)
+                    for (int i = 0; i < t.captions.length(); i++) {
+                        if (Thread.currentThread().isInterrupted())
+                            throw new java.io.InterruptedIOException();
+                        JSONObject c = t.captions.getJSONObject(i);
+                        long bytes = -1;
+                        try {
+                            bytes = DownloadPrompt.head(api.connection(
+                                VideoCaptions.path(t.serverId(), c.getString("source"), c.getInt("index"))));
+                        } catch (java.io.IOException unavailable) {
                         }
-                        selection.put(t.id, caps);
+                        sidecars.computeIfAbsent(c.getString("label"), key -> new DownloadPrompt.Size())
+                            .add(bytes);
                     }
-                    a.io.execute(() -> Downloads.queue(lib, items, tree, selection));
-                })
-            .setNegativeButton("Cancel", null)
-            .show();
+                return media;
+            },
+            (media, message)
+                -> {
+                extra.setText(media.unknown == 0 ? "Allow " + Formatter.formatFileSize(a, media.largest)
+                            + " extra temporary space during transfer."
+                                                 : "Extra temporary space is needed during transfer.");
+                Runnable update = () -> {
+                    DownloadPrompt.Size total = new DownloadPrompt.Size();
+                    total.include(media);
+                    chosen.clear();
+                    for (CheckBox box : boxes)
+                        if (box.isChecked()) {
+                            String label = box.getText().toString();
+                            chosen.add(label);
+                            DownloadPrompt.Size sidecar = sidecars.get(label);
+                            if (sidecar != null)
+                                total.include(sidecar);
+                            else
+                                total.add(-1);
+                        }
+                    message.setText(total.message(a));
+                };
+                for (CheckBox box : boxes) box.setOnCheckedChangeListener((v, checked) -> update.run());
+                update.run();
+            },
+            () -> {
+                Map<String, JSONArray> selection = new HashMap<>();
+                for (Track t : items) {
+                    JSONArray caps = new JSONArray();
+                    for (int i = 0; i < t.captions.length(); i++) {
+                        JSONObject c = t.captions.optJSONObject(i);
+                        if (chosen.contains(c.optString("label")))
+                            caps.put(c);
+                    }
+                    selection.put(t.id, caps);
+                }
+                a.saveJellyfin(items, selection, true);
+            });
     }
 }

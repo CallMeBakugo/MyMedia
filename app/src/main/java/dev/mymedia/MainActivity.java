@@ -22,6 +22,7 @@ public final class MainActivity extends Activity {
     Library lib;
     TravelLibrary travel;
     BookScreen books;
+    SettingsScreen preferences;
     MediaHub hub;
     String videoTab = "Phone", musicFilter = "All songs";
     List<Track> serverVideos = new ArrayList<>();
@@ -85,7 +86,10 @@ public final class MainActivity extends Activity {
         travel = new TravelLibrary(this);
         hub = new MediaHub(this);
         books = new BookScreen(this);
+        preferences = new SettingsScreen(this);
         if (state != null) {
+            preferences.section = state.getString("settingsSection", "");
+            pendingFolder = state.getString("folderRequest", "");
             books.pending = state.getString("pendingBook", "");
             books.selected = state.getString("selectedBook", "");
             books.filter = state.getString("bookFilter", "Library");
@@ -124,6 +128,8 @@ public final class MainActivity extends Activity {
     }
     protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
+        b.putString("settingsSection", preferences.section);
+        b.putString("folderRequest", pendingFolder);
         b.putString("pendingBook", books.pending);
         b.putString("selectedBook", books.selected);
         b.putString("bookFilter", books.filter);
@@ -256,9 +262,12 @@ public final class MainActivity extends Activity {
             books.folderResult(result == RESULT_OK ? data : null);
             return;
         }
+        boolean jellyfinFolder = req == 11 || req == 13;
+        String request = jellyfinFolder ? pendingFolder : "";
+        if (jellyfinFolder)
+            pendingFolder = "";
         if (result != RESULT_OK || data == null || data.getData() == null) {
-            if (req == 13)
-                travel.folderCancelled();
+            finishFolderRequest(request, null);
             return;
         }
         Uri uri = data.getData();
@@ -280,13 +289,15 @@ public final class MainActivity extends Activity {
                 if (req == 13) {
                     lib.prefs.edit().putString("videoTree", uri.toString()).apply();
                     screen();
-                    travel.folderReady();
+                    finishFolderRequest(request, uri.toString());
                     return;
                 }
                 lib.prefs.edit().putString("tree", uri.toString()).putBoolean("introduced", true).apply();
                 screen();
+                finishFolderRequest(request, uri.toString());
                 toast("Download folder saved.");
             } catch (Exception e) {
+                finishFolderRequest(request, null);
                 toast("Folder access was unavailable. Choose a writable folder.");
             }
         } else if (req == 12) {
@@ -425,7 +436,13 @@ public final class MainActivity extends Activity {
         logo.setImageResource(R.mipmap.ic_launcher);
         heading.addView(logo, dp(32), dp(32));
         gap(heading, 8);
-        TextView pageName = label(page, 23, INK, true);
+        boolean settingsDetail = page.equals("Settings") && !preferences.section.isEmpty();
+        if (settingsDetail) {
+            heading.removeAllViews();
+            headerAction(heading, R.drawable.nav_back, "Back to Settings", () -> preferences.open(""));
+        }
+        String headingTitle = settingsDetail ? preferences.section : page;
+        TextView pageName = label(headingTitle, 23, INK, true);
         weight(heading, pageName);
         if (!page.equals("Settings")) {
             TextView offline = action("Offline", "Toggle offline mode", this::offline, lib.offline());
@@ -453,7 +470,7 @@ public final class MainActivity extends Activity {
         }
         // Give the title the logo's space first on narrow windows or larger system text.
         int headerWidth = dp(getResources().getConfiguration().screenWidthDp) - heading.getPaddingLeft() - heading.getPaddingRight();
-        int desired = (int) Math.ceil(pageName.getPaint().measureText(page));
+        int desired = (int) Math.ceil(pageName.getPaint().measureText(headingTitle));
         for (int i = 0; i < heading.getChildCount(); i++) {
             View child = heading.getChildAt(i);
             if (child == pageName) continue;
@@ -464,7 +481,7 @@ public final class MainActivity extends Activity {
             }
             desired += width;
         }
-        if (desired > headerWidth) {
+        if (desired > headerWidth && !settingsDetail) {
             heading.removeViewAt(0);
             heading.removeViewAt(0);
             if (desired - dp(40) > headerWidth) {
@@ -484,7 +501,7 @@ public final class MainActivity extends Activity {
         stretch(root, body);
         list = null;
         if (page.equals("Settings"))
-            settings();
+            preferences.render();
         else if (page.equals("Podcasts"))
             hub.podcasts();
         else if (page.equals("Audiobooks"))
@@ -532,7 +549,13 @@ public final class MainActivity extends Activity {
         tab.setSelected(selected);
         tab.setContentDescription(name);
         tab.setOnClickListener(v -> {
-            if (name.equals(page)) return;
+            if (name.equals(page)) {
+                if (name.equals("Settings") && !preferences.section.isEmpty())
+                    preferences.open("");
+                return;
+            }
+            if (name.equals("Settings"))
+                preferences.reset();
             if (page.equals("Audiobooks"))
                 books.closed();
             page = name;
@@ -1055,32 +1078,73 @@ public final class MainActivity extends Activity {
             toast("Turn off offline mode to download music.");
             return;
         }
-        String tree = lib.prefs.getString("tree", "");
-        if (tree.isEmpty()) {
-            folder();
-            return;
-        }
         List<Track> selection = new ArrayList<>();
-        long bytes = 0;
-        boolean known = true;
+        Set<String> seen = new HashSet<>();
         for (Track t : tracks)
-            if (t.remote() && !saved.containsKey(t.id)) {
+            if (t.remote() && seen.add(t.id) && !saved.containsKey(t.id) && !"".equals(jobs.get(t.id)))
                 selection.add(t);
-                bytes += t.bytes;
-                known &= t.bytes > 0;
-            }
         if (selection.isEmpty()) {
             toast("No new Jellyfin songs to download.");
             return;
         }
-        String count = selection.size() + " " + (selection.size() == 1 ? "song" : "songs");
-        new AlertDialog.Builder(this)
-            .setTitle("Download " + count + "?")
-            .setMessage((known ? android.text.format.Formatter.formatFileSize(this, bytes) + " · " : "")
-                + "Original files in " + folderLabel())
-            .setPositiveButton("Download", (d, w) -> io.execute(() -> Downloads.queue(lib, selection, tree)))
-            .setNegativeButton("Cancel", null)
-            .show();
+        String title = selection.size() == 1 ? selection.get(0).title : selection.size() + " songs";
+        Jellyfin api = new Jellyfin(lib);
+        DownloadPrompt.show(this, title,
+            () -> api.downloadSize(selection), () -> saveJellyfin(selection, Collections.emptyMap(), false));
+    }
+    private String pendingFolder = "";
+    void saveJellyfin(List<Track> tracks, Map<String, org.json.JSONArray> subtitles, boolean video) {
+        if (tracks.isEmpty() || !tracks.get(0).id.startsWith("jf:" + lib.scope() + ":"))
+            return;
+        String tree = lib.prefs.getString(video ? "videoTree" : "tree", "");
+        if (!tree.isEmpty()) {
+            io.execute(() -> Downloads.queue(lib, tracks, tree, subtitles));
+            return;
+        }
+        // Only the short request ID enters the activity bundle, even for a large album selection.
+        org.json.JSONObject pending = new org.json.JSONObject();
+        try {
+            for (Track t : tracks) pending.put(t.id, subtitles.getOrDefault(t.id, new org.json.JSONArray()));
+        } catch (org.json.JSONException invalid) {
+            toast("Could not prepare this download.");
+            return;
+        }
+        pendingFolder = UUID.randomUUID().toString();
+        getSharedPreferences("folderRequest", 0)
+            .edit()
+            .clear()
+            .putString(pendingFolder, pending.toString())
+            .commit();
+        if (video)
+            travel.folder();
+        else
+            folder();
+    }
+    private void finishFolderRequest(String request, String tree) {
+        if (request.isEmpty())
+            return;
+        SharedPreferences pending = getSharedPreferences("folderRequest", 0);
+        String data = pending.getString(request, "");
+        pending.edit().remove(request).apply();
+        if (tree == null || data.isEmpty())
+            return;
+        io.execute(() -> {
+            List<Track> tracks = new ArrayList<>();
+            Map<String, org.json.JSONArray> subs = new HashMap<>();
+            try {
+                org.json.JSONObject rows = new org.json.JSONObject(data);
+                for (Iterator<String> keys = rows.keys(); keys.hasNext();) {
+                    String id = keys.next();
+                    if (!id.startsWith("jf:" + lib.scope() + ":"))
+                        return;
+                    tracks.add(lib.track(id));
+                    subs.put(id, rows.getJSONArray(id));
+                }
+                Downloads.queue(lib, tracks, tree, subs);
+            } catch (org.json.JSONException e) {
+                runOnUiThread(() -> toast("The library changed. Select the download again."));
+            }
+        });
     }
     void remove(Track t) {
         new AlertDialog.Builder(this)
@@ -1130,95 +1194,49 @@ public final class MainActivity extends Activity {
         detail = "";
         screen();
     }
-    void settings() {
-        ScrollView scroll = new ScrollView(this);
-        stretch(body, scroll);
-        LinearLayout s = col();
-        scroll.addView(s);
-
-        setting(s, "Library", "Music folders", "Choose folders to browse on this phone",
-            () -> PhoneFolders.manage(this, false));
-        setting(s, "", "Video folders", "Choose folders to browse on this phone",
-            () -> PhoneFolders.manage(this, true));
-        setting(
-            s, "", "Ready for travel", "Check readable offline copies and unfinished downloads", hub::travel);
-        GPodder g = new GPodder(lib);
-        setting(s, "Podcasts", "Nextcloud GPodderSync",
-            g.base.isEmpty() ? "Connect a Nextcloud account"
-                             : g.account.getString("error",
-                                   g.account.getLong("last", 0) == 0 ? "Ready to sync"
-                                                                     : "Last synced "
-                                           + java.text.DateFormat.getDateTimeInstance().format(
-                                               new Date(g.account.getLong("last", 0)))),
-            hub::cloud);
-        setting(s, "", "Playback statistics", "Listening time, history and streaks", () -> hub.stats(""));
-        setting(s, "", "Back up MyMedia", "Export encrypted settings and history",
-            () -> hub.pick(MediaHub.BACKUP));
-        setting(s, "", "Restore MyMedia", "Import an encrypted backup", () -> hub.pick(MediaHub.RESTORE));
-        setting(s, "Playback", "Offline mode",
-            lib.offline() ? "On · only media on this phone" : "Off · downloads play first", this::offline);
+    void disconnectJellyfin() {
+        new AlertDialog.Builder(this)
+            .setTitle("Disconnect Jellyfin?")
+            .setMessage("Downloaded files stay in your chosen folder. Sign in to this account "
+                + "again to restore its library links.")
+            .setPositiveButton("Disconnect",
+                (d, w) -> {
+                    Downloads.suspend(lib);
+                    if (music != null)
+                        music.clearMusicQueue();
+                    lib.prefs.edit()
+                        .remove("scope")
+                        .remove("token")
+                        .remove("server")
+                        .remove("user")
+                        .remove("jellyfinName")
+                        .apply();
+                    serverVideos.clear();
+                    remote.clear();
+                    saved.clear();
+                    refresh();
+                })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+    void replayGainSetting(LinearLayout s) {
         String[] modes = {"Off", "Track", "Album"};
         int gain = PlaybackRenderers.gainMode(lib.prefs).ordinal();
-        setting(s, "", "ReplayGain", modes[gain] + " · tagged music", () ->
-            new AlertDialog.Builder(this).setTitle("ReplayGain")
-                .setSingleChoiceItems(new String[]{"Off", "Track · balance a mix", "Album · keep album dynamics"},
-                    gain, (dialog, choice) -> {
-                        lib.prefs.edit().putString("replayGain", ReplayGain.Mode.values()[choice].name()).apply();
-                        dialog.dismiss();
-                        screen();
-                    }).setNegativeButton("Cancel", null).show());
-        setting(s, "Downloads", "Save music to", folderLabel(), this::folder);
-        setting(s, "", "Save videos to", folderLabel("videoTree"), travel::folder);
-        int failed = 0;
-        for (String error : jobs.values())
-            if (!error.isEmpty())
-                failed++;
-        s.addView(label(
-            saved.size() + " downloaded  ·  " + (jobs.size() - failed) + " queued  ·  " + failed + " failed",
-            13, MUTED, false));
-        gap(s, 10);
-        setting(s, "Jellyfin", lib.scope().isEmpty() ? "Connect server" : "Server account",
-            lib.prefs.getString("server", "Sign in to your music library"), this::login);
-        if (!lib.scope().isEmpty()) {
-            String pending = lib.value("SELECT COUNT(*) FROM watch WHERE scope=? AND dirty=1", lib.scope());
-            if (!"0".equals(pending))
-                s.addView(label(pending + " watch updates waiting to sync", 13, AMBER, false));
-            setting(s, "", "Video libraries", lib.videoLibraries().size() + " selected", travel::libraries);
-            s.addView(action(syncing ? "Refreshing…" : "Refresh music library", "Refresh music library",
-                this::sync, false));
-            if (!status.isEmpty())
-                s.addView(label(status, 13, MUTED, false));
-            gap(s, 6);
-            s.addView(action("Disconnect", "Disconnect Jellyfin",
-                ()
-                    -> new AlertDialog.Builder(this)
-                        .setTitle("Disconnect Jellyfin?")
-                        .setMessage("Downloaded files stay in your chosen folder. Sign in to this account "
-                            + "again to restore its library links.")
-                        .setPositiveButton("Disconnect",
-                            (d, w) -> {
-                                Downloads.suspend(lib);
-                                if (music != null)
-                                    music.clearMusicQueue();
-                                lib.prefs.edit()
-                                    .remove("scope")
-                                    .remove("token")
-                                    .remove("server")
-                                    .remove("user")
-                                    .apply();
-                                serverVideos.clear();
-                                remote.clear();
-                                saved.clear();
-                                refresh();
-                            })
-                        .setNegativeButton("Cancel", null)
-                        .show(),
-                false));
-        }
-        setting(s, "Phone library", "Music access",
-            permitted(false) ? "Granted" : "Allow audio library access", () -> permissions(false));
-        setting(s, "", "Video access", permitted(true) ? "Granted" : "Allow video library access",
-            () -> permissions(true));
+        setting(s, "", "ReplayGain", modes[gain] + " · tagged music",
+            ()
+                -> new AlertDialog.Builder(this)
+                    .setTitle("ReplayGain")
+                    .setSingleChoiceItems(
+                        new String[] {"Off", "Track · balance a mix", "Album · keep album dynamics"}, gain,
+                        (dialog, choice) -> {
+                            lib.prefs.edit()
+                                .putString("replayGain", ReplayGain.Mode.values()[choice].name())
+                                .apply();
+                            dialog.dismiss();
+                            screen();
+                        })
+                    .setNegativeButton("Cancel", null)
+                    .show());
     }
     void setting(LinearLayout s, String section, String name, String value, Runnable click) {
         if (!section.isEmpty()) {
@@ -1531,6 +1549,10 @@ public final class MainActivity extends Activity {
     }
     @Override
     public void onBackPressed() {
+        if (page.equals("Settings") && !preferences.section.isEmpty()) {
+            preferences.open("");
+            return;
+        }
         if (page.equals("Audiobooks") && books.back())
             return;
         if (page.equals("Podcasts") && hub.back()) return;

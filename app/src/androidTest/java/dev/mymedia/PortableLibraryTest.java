@@ -48,6 +48,46 @@ public class PortableLibraryTest {
         }
     }
     @Test
+    public void enclosureSizesFollowTheSelectedUrlAndRemainAvailableOffline() throws Exception {
+        String base = "https://example.invalid/show";
+        String feed = pod.subscribe(base, "", "", false);
+        for (String tag : new String[] {"rss", "atom"}) {
+            boolean atom = tag.equals("atom");
+            String xml = atom ? "<feed><entry><title>Part</title><id>atom</id><link rel='enclosure' "
+                    + "href='/atom' length='34567'/></entry></feed>"
+                              : "<rss><channel><item><title>Part</title><guid>rss</guid><enclosure url='/rss' "
+                    + "length='34567'/></item></channel></rss>";
+            Podcasts.Feed data =
+                Podcasts.parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)), new URL(base));
+            assertEquals(34567, data.entries.get(0).bytes);
+            pod.merge(feed, base, data);
+            String id = Podcasts.episodeId(feed, tag, data.entries.get(0).url);
+            assertEquals(34567, pod.downloadSize(id));
+            lib.prefs.edit().putBoolean("offline", true).commit();
+            data.entries.get(0).bytes = 0;
+            pod.merge(feed, base, data);
+            assertEquals(34567, pod.downloadSize(id));
+            data.entries.get(0).url = base + "/replacement";
+            pod.merge(feed, base, data);
+            assertEquals(0, pod.downloadSize(id));
+        }
+    }
+    @Test
+    public void estimatesDistinguishKnownTotalsLowerBoundsAndMissingSizes() {
+        DownloadPrompt.Size batch = new DownloadPrompt.Size();
+        batch.add(2000000000L);
+        batch.add(2000000000L);
+        assertEquals(4000000000L, batch.bytes);
+        assertTrue(batch.message(ctx).startsWith("This download will use"));
+        DownloadPrompt.Size subtitle = new DownloadPrompt.Size();
+        subtitle.add(-1);
+        assertTrue(subtitle.message(ctx).contains("unavailable"));
+        batch.include(subtitle);
+        assertTrue(batch.message(ctx).startsWith("At least"));
+        assertTrue(batch.message(ctx).endsWith("1 file."));
+        assertEquals("Not connected", SettingsScreen.identity(false, "previous", "https://example.invalid"));
+    }
+    @Test
     public void audiobookBackupRestoresAccountBookmarksAndKeepsNewerProgress() throws Exception {
         var account = isolated.getSharedPreferences("audiobookshelf", 0);
         account.edit().putString("scope", "reader").commit();

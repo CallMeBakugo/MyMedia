@@ -248,26 +248,29 @@ final class BookScreen {
                                     })
                                 .show();
                         }
-                        case "Sign out" ->
-                            new AlertDialog.Builder(a)
-                                .setTitle("Sign out of Audiobookshelf?")
-                                .setMessage("Local copies and bookmarks stay on this phone for this account.")
-                                .setNegativeButton("Cancel", null)
-                                .setPositiveButton("Sign out",
-                                    (x, w) -> {
-                                        if (a.music != null && a.music.reading)
-                                            a.music.switchQueue(false);
-                                        synchronized (ShelfApi.class) {
-                                            b.api.account.edit().clear().commit();
-                                        }
-                                        BookJobs.schedule(a.lib);
-                                        selected = pending = search = status = "";
-                                        opened = false;
-                                        a.screen();
-                                    })
-                                .show();
+                        case "Sign out" -> signOut();
                         default -> login();
                     }
+                })
+            .show();
+    }
+    void signOut() {
+        BookLibrary b = library();
+        new AlertDialog.Builder(a)
+            .setTitle("Sign out of Audiobookshelf?")
+            .setMessage("Local copies and bookmarks stay on this phone for this account.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Sign out",
+                (x, w) -> {
+                    if (a.music != null && a.music.reading)
+                        a.music.switchQueue(false);
+                    synchronized (ShelfApi.class) {
+                        b.api.account.edit().clear().commit();
+                    }
+                    BookJobs.schedule(a.lib);
+                    selected = pending = search = status = "";
+                    opened = false;
+                    a.screen();
                 })
             .show();
     }
@@ -442,6 +445,33 @@ final class BookScreen {
             .show();
     }
     private void download(String id) {
+        BookLibrary b = library();
+        BookLibrary.Book book = b.book(id);
+        if (book == null)
+            return;
+        DownloadPrompt.show(a, book.title(), () -> {
+            BookLibrary.Book details = book.parts().equals("[]") ? b.expand(id) : book;
+            DownloadPrompt.Size size = new DownloadPrompt.Size();
+            for (Track part : b.tracks(details)) {
+                if (Thread.currentThread().isInterrupted())
+                    throw new java.io.InterruptedIOException();
+                if (a.lib.readable(b.copy(part.id)))
+                    continue;
+                long bytes = part.bytes;
+                if (bytes <= 0)
+                    try {
+                        bytes = b.api.fileSize(part.id);
+                    } catch (java.io.IOException unavailable) {
+                        bytes = -1;
+                    }
+                size.add(bytes);
+            }
+            return size;
+        }, () -> saveBook(id));
+    }
+    private void saveBook(String id) {
+        if (library().book(id) == null)
+            return;
         String tree = a.lib.prefs.getString("bookTree", "");
         if (tree.isEmpty()) {
             pending = id;
@@ -450,6 +480,10 @@ final class BookScreen {
         }
         BookJobs.queue(library(), id, tree);
         a.screen();
+    }
+    void chooseFolder() {
+        pending = "";
+        folder();
     }
     private void folder() {
         a.startActivityForResult(
@@ -470,7 +504,7 @@ final class BookScreen {
             a.getContentResolver().takePersistableUriPermission(data.getData(), grant);
             a.lib.prefs.edit().putString("bookTree", data.getData().toString()).apply();
             if (!id.isEmpty() && library().book(id) != null)
-                download(id);
+                saveBook(id);
             else
                 a.toast("Audiobook download folder saved.");
         } catch (SecurityException e) {

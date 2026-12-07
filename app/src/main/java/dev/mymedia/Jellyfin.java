@@ -10,6 +10,7 @@ import org.json.*;
 final class Jellyfin {
     final Library lib;
     final String base, token, user, scope;
+    private String displayName = "";
     Jellyfin(Library lib) {
         this(lib, lib.prefs.getString("server", ""), lib.prefs.getString("token", ""),
             lib.prefs.getString("user", ""));
@@ -30,14 +31,19 @@ final class Jellyfin {
         Jellyfin anonymous = new Jellyfin(lib, base, "", "");
         JSONObject res = anonymous.json(
             "/Users/AuthenticateByName", new JSONObject().put("Username", name).put("Pw", password));
-        return new Jellyfin(
-            lib, base, res.getString("AccessToken"), res.getJSONObject("User").getString("Id"));
+        JSONObject profile = res.getJSONObject("User");
+        Jellyfin signedIn = new Jellyfin(lib, base, res.getString("AccessToken"), profile.getString("Id"));
+        signedIn.displayName = profile.optString("Name", "").trim();
+        if (signedIn.displayName.isEmpty())
+            signedIn.displayName = name.trim();
+        return signedIn;
     }
     void remember() {
         lib.prefs.edit()
             .putString("server", base)
             .putString("token", token)
             .putString("user", user)
+            .putString("jellyfinName", displayName)
             .putString("scope", scope)
             .commit();
     }
@@ -126,6 +132,23 @@ final class Jellyfin {
         } catch (Exception e) {
             return 0;
         }
+    }
+    DownloadPrompt.Size downloadSize(List<Track> tracks) {
+        DownloadPrompt.Size size = new DownloadPrompt.Size();
+        for (Track t : tracks) {
+            if (Thread.currentThread().isInterrupted())
+                break;
+            long bytes = t.bytes;
+            if (bytes <= 0 && t.id.startsWith("jf:" + scope + ":")) {
+                try {
+                    bytes = DownloadPrompt.head(connection("/Items/" + Uri.encode(t.serverId()) + "/Download"));
+                } catch (IOException unavailable) {
+                    bytes = -1;
+                }
+            }
+            size.add(bytes);
+        }
+        return size;
     }
     JSONArray views() throws Exception {
         return json("/UserViews?UserId=" + Uri.encode(user), null).getJSONArray("Items");

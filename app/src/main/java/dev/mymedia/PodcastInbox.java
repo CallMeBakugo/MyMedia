@@ -136,6 +136,10 @@ final class PodcastInbox extends RecyclerView {
         @Override public void onSwiped(ViewHolder holder, int direction) {
             swiping.remove(holder);
             hub.inboxAction(((Row) holder).id, direction == ItemTouchHelper.RIGHT);
+            // ItemTouchHelper leaves the row offscreen until the list is rebound. A cancelled
+            // download still belongs in the same place in the Inbox.
+            if (direction == ItemTouchHelper.RIGHT)
+                hub.redraw();
         }
         @Override public void onChildDraw(Canvas canvas, RecyclerView list, ViewHolder holder, float dx,
                                           float dy, int state, boolean active) {

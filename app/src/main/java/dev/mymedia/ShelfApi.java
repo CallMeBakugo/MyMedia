@@ -159,12 +159,8 @@ final class ShelfApi {
         return file(partId, download, range, null);
     }
     HttpURLConnection file(String partId, boolean download, String range, String ifRange) throws IOException {
-        String[] ids = partId.split(":", -1);
-        if (ids.length != 4 || !ids[1].equals(scope))
-            throw new IOException("Wrong audiobook account.");
-        HttpURLConnection c =
-            request("/api/items/" + ids[2] + "/file/" + ids[3] + (download ? "/download" : ""), "GET", null,
-                range, ifRange);
+        String path = filePath(partId, download);
+        HttpURLConnection c = request(path, "GET", null, range, ifRange);
         try {
             if (ifRange == null || c.getResponseCode() != 416)
                 check(c);
@@ -172,6 +168,20 @@ final class ShelfApi {
         } catch (IOException e) {
             c.disconnect();
             throw e;
+        }
+    }
+    private String filePath(String part, boolean download) throws IOException {
+        String[] ids = part.split(":", -1);
+        if (ids.length != 4 || !ids[1].equals(scope))
+            throw new IOException("Wrong audiobook account.");
+        return "/api/items/" + ids[2] + "/file/" + ids[3] + (download ? "/download" : "");
+    }
+    long fileSize(String part) throws IOException {
+        HttpURLConnection c = request(filePath(part, true), "HEAD", null, null);
+        try {
+            return c.getResponseCode() == 200 ? c.getContentLengthLong() : -1;
+        } finally {
+            c.disconnect();
         }
     }
     static String key(String scope, String item) {

@@ -6,19 +6,25 @@ Keep a gym playlist and a few episodes on your phone, then stream the rest of yo
 
 Runs on GrapheneOS and Android 11 or newer. Download the signed APK from [GitHub Releases](https://github.com/CallMeBakugo/MyMedia/releases/latest), or paste `https://github.com/CallMeBakugo/MyMedia` into **Add App** in Obtainium to receive updates.
 
-**On phone** shows what you can play locally. **Offline** also pauses downloads and limits playback to available files. Before you leave, open **Settings → Ready for travel** to check music, movies, subtitles, podcast episodes and audiobooks.
+**On phone** shows what you can play locally. **Offline** also pauses downloads and limits playback to available files. Before you leave, open **Settings → Playback and travel → Ready for travel** to check music, movies, subtitles, podcast episodes and audiobooks.
 
 ## First launch
 
-1. Choose **Music** or another local folder for downloads in Android's folder picker. You can change the destination later under **Settings → Save music to**. Existing downloads stay where you put them.
+1. Choose **Music** or another local folder for downloads in Android's folder picker. You can change the destination later under **Settings → Jellyfin libraries → Save music to**. Existing downloads stay where you put them.
 2. Open **Music → On phone** or **Videos → Phone** and choose the folders to browse. Use **Folders** to add or remove a source. MyMedia reads subfolders through Android’s folder picker. Existing installations keep their accessible MediaStore library until you select folders. The download destinations are configured separately.
-3. Under **Settings → Connect server**, enter your Jellyfin HTTPS address, including any base path, and sign in. Your account needs music library access and download permission to save originals.
+3. Under **Settings → Jellyfin**, enter your Jellyfin HTTPS address, including any base path, and sign in. Your account needs music library access and download permission to save originals.
+
+## Settings and download sizes
+
+Open **Settings** to see the account and server for Jellyfin, Audiobookshelf and Nextcloud GPodderSync. Tap a service to connect or manage it. **On this phone** controls local folders and media permissions. The Jellyfin, Podcasts and Audiobooks sections contain the controls for each library.
+
+Manual downloads show a storage estimate before you choose **Download** or **Cancel**. MyMedia totals the selected songs, video files, selected subtitles or remaining audiobook parts. For podcasts it uses the enclosure size from the feed or asks the audio host for the file headers. If a size is unavailable, the prompt shows the known minimum or says the size is unavailable. A subscription set to automatic downloads continues to fetch new episodes in the background.
 
 ## Listening
 
 Tap an album to browse its songs. Use the **Albums** menu to switch to artists, songs, or Jellyfin favorites. Tap a song to play the current list from that point. The song menu offers **Play next** and **Add to queue**. The mini player shows elapsed time to the left of the scrubber and total runtime to the right. Drag to preview a position and release to seek, or tap the title for the full player. In Android Files, tap an audio or video file and select MyMedia. Choose **Always** if Android offers it for that file type. Audio continues with the screen off.
 
-Under **Settings → ReplayGain**, choose **Track** for mixed playlists or **Album** to preserve differences in loudness within an album. Album mode falls back to track gain. The default is **Off**. MyMedia reads gain and peak values exposed by the media extractor, including FLAC/Vorbis comments, Opus R128, MP3 TXXX and iTunes-style M4A tags. Some M4A files using QuickTime metadata keys play at their original level, as does untagged music. Gain affects playback only. With ReplayGain off, MyMedia allows Android to offload audio when the active output supports gapless playback.
+Under **Settings → Playback and travel → ReplayGain**, choose **Track** for mixed playlists or **Album** to preserve differences in loudness within an album. Album mode falls back to track gain. The default is **Off**. MyMedia reads gain and peak values exposed by the media extractor, including FLAC/Vorbis comments, Opus R128, MP3 TXXX and iTunes-style M4A tags. Some M4A files using QuickTime metadata keys play at their original level, as does untagged music. Gain affects playback only. With ReplayGain off, MyMedia allows Android to offload audio when the active output supports gapless playback.
 
 Use the song menu to download one song. Inside an album, choose **Actions → Download these songs**. **Actions → Download random mix** picks up to 10, 20, or 30 new Jellyfin songs from the current view. The confirmation shows the total size when Jellyfin supplies it.
 
@@ -66,25 +72,25 @@ A subscription initially puts its three newest episodes in **Inbox**. Earlier ep
 
 Open **Shows → select a show → Show settings → Archive show** to move a finished podcast out of Shows and stop updates. Browse it under **Podcasts → ⋯ → Archived**. You can read its episodes, keep your downloads and history, or choose **Restore to Shows** to resume updates with its previous settings.
 
-In **Podcasts → Inbox**, swipe an episode left to dismiss it or right to download it. A right swipe keeps the episode in the Inbox. Tap an episode for its full menu.
+In **Podcasts → Inbox**, swipe an episode left to dismiss it or right to review and confirm its download. A right swipe keeps the episode in the Inbox. Tap an episode for its full menu.
 
 Inbox and Downloads show each episode’s full runtime beside the show name when available. MyMedia can read runtimes from the feed or the downloaded audio. Completed podcast downloads join the queue automatically. Open **Podcasts → Downloads**, drag the handles, then tap the episode where you want to start. Playback advances through the downloaded files in that order. The row menu opens show notes and download controls. **Podcasts → ⋯ → Podcast queue** also includes episodes you explicitly queued for streaming. Feed refresh shows the number of subscriptions checked.
 
 Tap **Show notes** in the podcast player or in any episode’s menu. Notes are saved when the feed refreshes and can be read offline. Links and **Episode website** open in your preferred app.
 
-**Settings → Ready for travel** checks accessible local music and video, Jellyfin copies and their selected subtitle files, downloaded podcast episodes and complete audiobooks. It lists incomplete jobs and missing copies. The check works in airplane mode.
+**Settings → Playback and travel → Ready for travel** checks accessible local music and video, Jellyfin copies and their selected subtitle files, downloaded podcast episodes and complete audiobooks. It lists incomplete jobs and missing copies. The check works in airplane mode.
 
 Use **Podcasts → ⋯ → Clear inbox** to dismiss all current inbox entries. To stop following a show, open **Podcasts → Shows**, select it, and tap **Unsubscribe**. Existing files, queue entries and listening history remain available. Add the feed again to resume updates.
 
 ## Statistics, migration and backup
 
-**Settings → Playback statistics** shows active playback time, with month and year selectors, playback history, and current and longest daily streaks. Seeking, pausing and buffering do not add listening time. Jellyfin movies and TV episodes have separate totals. Unclassified phone videos have a local video total. New playback time is recorded by local calendar day and checkpointed during playback.
+**Settings → History and backup → Playback statistics** shows active playback time, with month and year selectors, playback history, and current and longest daily streaks. Seeking, pausing and buffering do not add listening time. Jellyfin movies and TV episodes have separate totals. Unclassified phone videos have a local video total. New playback time is recorded by local calendar day and checkpointed during playback.
 
 Use **Podcasts → ⋯ → Import database** with the SQLite database from AntennaPod’s database export to carry over compatible feed subscriptions, episode positions, played flags and recorded listening durations. Repeat imports preserve totals without double counting. AntennaPod attributes an episode’s recorded duration to its last-played month, so imported monthly figures use that convention. Daily streaks use activity recorded by MyMedia. Choose **Import OPML** for a subscription list.
 
 Enable **GPodderSync** on your Nextcloud server and generate an app password under Nextcloud’s personal security settings. In **MyMedia → Settings → Nextcloud GPodderSync**, enter the HTTPS base address (including any Nextcloud installation subpath), username and app password. MyMedia exchanges subscriptions, played status and resume positions on connection, on **Sync now**, and roughly hourly when Android allows network jobs. Private feed URLs are included. Audio downloads, queue order and listening-time statistics are device-local. Reconnect the account when moving phones. [GPodderSync API](https://github.com/thrillfall/nextcloud-gpodder#api)
 
-**Settings → Back up MyMedia** exports a passphrase-encrypted file through Android’s document picker. It includes settings, queues, cached Jellyfin and Audiobookshelf metadata, audiobook bookmarks, watch and listening history, daily streaks, subscriptions, and private podcast feed access. Keep the file and passphrase for **Restore MyMedia** on another install. Restore merges library history and reinstates saved preferences and queues. On a new phone reconnect your servers, grant media access, choose folders and download desired copies again. Media files and Android folder permissions stay on their original device.
+**Settings → History and backup → Back up MyMedia** exports a passphrase-encrypted file through Android’s document picker. It includes settings, queues, cached Jellyfin and Audiobookshelf metadata, audiobook bookmarks, watch and listening history, daily streaks, subscriptions, and private podcast feed access. Keep the file and passphrase for **Restore MyMedia** on another install. Restore merges library history and reinstates saved preferences and queues. On a new phone reconnect your servers, grant media access, choose folders and download desired copies again. Media files and Android folder permissions stay on their original device.
 
 ## Build
 
