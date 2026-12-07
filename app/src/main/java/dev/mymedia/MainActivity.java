@@ -529,6 +529,9 @@ public final class MainActivity extends Activity {
         return getDrawable(value.resourceId);
     }
     void headerAction(LinearLayout row, int icon, String name, Runnable run) {
+        iconAction(row, icon, name, 48, run);
+    }
+    private void iconAction(LinearLayout row, int icon, String name, int sizeDp, Runnable run) {
         ImageButton button = new ImageButton(this);
         button.setImageResource(icon);
         button.setScaleType(ImageView.ScaleType.CENTER);
@@ -537,7 +540,7 @@ public final class MainActivity extends Activity {
         button.setContentDescription(name);
         button.setTooltipText(name);
         button.setOnClickListener(v -> run.run());
-        row.addView(button, dp(48), dp(48));
+        row.addView(button, dp(sizeDp), dp(sizeDp));
     }
     void destination(String name, int icon) {
         boolean selected = name.equals(page);
@@ -1376,7 +1379,7 @@ public final class MainActivity extends Activity {
         observeVideo(started ? video : null);
         if (video != null && started) {
             LinearLayout row = line();
-            pad(row, 12, 4);
+            pad(row, 8, 2);
             row.setBackgroundColor(CARD);
             TextView title =
                 label(Objects.toString(video.player.getMediaMetadata().title, "Video"), 15, INK, true);
@@ -1384,19 +1387,22 @@ public final class MainActivity extends Activity {
             title.setEllipsize(TextUtils.TruncateAt.END);
             weight(row, title);
             row.setOnClickListener(v -> startActivity(video.reopen()));
-            row.addView(action(video.player.getPlayWhenReady() ? "Ⅱ" : "▶", "Play or pause video", () -> {
-                if (video.player.getPlayWhenReady())
+            boolean pause = video.player.getPlayWhenReady() && video.player.getPlaybackState() != Player.STATE_ENDED;
+            iconAction(row, pause ? R.drawable.transport_pause : R.drawable.transport_play,
+                pause ? "Pause video" : "Play video", 56, () -> {
+                if (pause)
                     video.player.pause();
                 else {
                     if (video.player.getPlaybackState() == Player.STATE_ENDED)
                         video.player.seekTo(0);
                     video.player.play();
                 }
-            }, false));
-            row.addView(action("×", "Close video", () -> {
+            });
+            gap(row, 4);
+            iconAction(row, R.drawable.transport_close, "Close video", 56, () -> {
                 video.closeCurrent();
                 mini();
-            }, false));
+            });
             mini.addView(row);
             mini.addView(new PlaybackScrubber(this, video.player), -1, -2);
             return;
@@ -1405,7 +1411,7 @@ public final class MainActivity extends Activity {
             return;
         Track t = music.current();
         LinearLayout row = line();
-        pad(row, 12, 5);
+        pad(row, 8, 2);
         row.setBackgroundColor(CARD);
         LinearLayout words = col();
         TextView name = label(music.reading ? t.album : t.title, 15, INK, true);
@@ -1422,15 +1428,15 @@ public final class MainActivity extends Activity {
             else
                 playerDialog();
         });
-        row.addView(action(
-            music.player.getPlayWhenReady() && music.player.getPlaybackState() != Player.STATE_ENDED ? "Ⅱ"
-                                                                                                     : "▶",
-            "Play or pause", () -> music.toggle(), false));
-        row.addView(action("›|",
+        boolean pause = music.player.getPlayWhenReady() && music.player.getPlaybackState() != Player.STATE_ENDED;
+        iconAction(row, pause ? R.drawable.transport_pause : R.drawable.transport_play,
+            pause ? "Pause" : "Play", 56, () -> music.toggle());
+        gap(row, 4);
+        iconAction(row, R.drawable.transport_next,
             music.reading      ? "Next audiobook part"
                 : music.spoken ? "Next episode"
                                : "Next song",
-            () -> music.player.seekToNextMediaItem(), false));
+            56, () -> music.player.seekToNextMediaItem());
         mini.addView(row);
         mini.addView(new PlaybackScrubber(this, music.player, music.reading ? music : null), -1, -2);
     }
