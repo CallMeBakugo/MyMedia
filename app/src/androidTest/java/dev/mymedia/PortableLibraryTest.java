@@ -35,12 +35,42 @@ public class PortableLibraryTest {
     final Library lib = new Library(isolated);
     final Podcasts pod = new Podcasts(lib);
 
+    @Test public void migratesLegacyCredentialsOnReopen() throws Exception {
+        String url = "https://example.invalid/private";
+        String feed = pod.subscribe(url, "", "", false);
+        pod.db.execSQL("UPDATE feeds SET login='old-user',password='old-pass' WHERE id=?", new Object[]{feed});
+        pod.db.setVersion(10);
+        lib.prefs.edit().putString("token", "old-jellyfin").commit();
+        isolated.getSharedPreferences("audiobookshelf", 0).edit()
+            .putString("access", "old-access").putString("refresh", "old-refresh").commit();
+        isolated.getSharedPreferences("nextcloudPodcasts", 0).edit().putString("password", "old-cloud").commit();
+        lib.close();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try (Library upgraded = new Library(isolated)) {
+                String stored = upgraded.value("SELECT password FROM feeds WHERE id=?", feed);
+                assertNotEquals("old-pass", stored);
+                assertEquals("old-pass", Secrets.open(feed + ":password", stored));
+                assertEquals("old-user", Secrets.open(feed + ":login", upgraded.value("SELECT login FROM feeds WHERE id=?", feed)));
+                for (String[] entry : new String[][]{{"library","token","old-jellyfin"},
+                    {"audiobookshelf","access","old-access"},{"audiobookshelf","refresh","old-refresh"},
+                    {"nextcloudPodcasts","password","old-cloud"}}) {
+                    var prefs = isolated.getSharedPreferences(entry[0], 0);
+                    assertFalse(prefs.contains(entry[1]));
+                    String cipher = prefs.getString("secure." + entry[1], "");
+                    assertNotEquals(entry[2], cipher);
+                    assertEquals(entry[2], Secrets.open(entry[1], cipher));
+                }
+            }
+        }
+    }
+
     @org.junit.After
     public void cleanup() throws Exception {
         lib.close();
         ctx.deleteSharedPreferences(namespace + "library");
         ctx.deleteSharedPreferences(namespace + "audiobookshelf");
         ctx.deleteSharedPreferences(namespace + "VideoActivity");
+        ctx.deleteSharedPreferences(namespace + "nextcloudPodcasts");
         try (java.util.stream.Stream<java.nio.file.Path> paths = java.nio.file.Files.walk(testDir.toPath())) {
             for (java.nio.file.Path path :
                 paths.sorted(Comparator.reverseOrder()).toArray(java.nio.file.Path[] ::new))
@@ -494,7 +524,9 @@ public class PortableLibraryTest {
                 PortableBackup.restore(lib, Uri.fromFile(backup), pass);
             assertEquals("1800000000", lib.value("SELECT ms FROM imported_time WHERE item=?", id));
             assertEquals("60000", lib.value("SELECT ms FROM listening WHERE item=?", id));
-            assertEquals("synthetic", lib.value("SELECT password FROM feeds WHERE id=?", feed));
+            String stored = lib.value("SELECT password FROM feeds WHERE id=?", feed);
+            assertNotEquals("synthetic", stored);
+            assertEquals("synthetic", Secrets.open(feed + ":password", stored));
             assertEquals(123456, pod.episode(id).resumeMs);
         } finally {
             SQLiteDatabase.deleteDatabase(antenna);

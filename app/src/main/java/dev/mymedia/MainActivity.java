@@ -1209,7 +1209,7 @@ public final class MainActivity extends Activity {
                         music.clearMusicQueue();
                     lib.prefs.edit()
                         .remove("scope")
-                        .remove("token")
+                        .remove("secure.token")
                         .remove("server")
                         .remove("user")
                         .remove("jellyfinName")

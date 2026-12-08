@@ -20,9 +20,12 @@ final class Library extends SQLiteOpenHelper {
         return instance;
     }
     Library(Context c) {
-        super(c, "library.db", null, 10);
+        super(c, "library.db", null, 11);
         context = c;
         prefs = c.getSharedPreferences("library", 0);
+        Secrets.migrate(prefs, "token");
+        Secrets.migrate(c.getSharedPreferences("audiobookshelf", 0), "access", "refresh");
+        Secrets.migrate(c.getSharedPreferences("nextcloudPodcasts", 0), "password");
     }
     public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE tracks(id TEXT PRIMARY KEY, scope TEXT NOT NULL, data TEXT NOT NULL)");
@@ -30,7 +33,7 @@ final class Library extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE copies(id TEXT PRIMARY KEY, uri TEXT NOT NULL)");
         db.execSQL("CREATE TABLE jobs(id TEXT PRIMARY KEY, tree TEXT NOT NULL, partial TEXT DEFAULT '', "
             + "error TEXT DEFAULT '')");
-        onUpgrade(db, 1, 10);
+        onUpgrade(db, 1, 11);
     }
     public void onUpgrade(SQLiteDatabase db, int old, int next) {
         if (old < 7)
@@ -64,6 +67,20 @@ final class Library extends SQLiteOpenHelper {
             db.execSQL("ALTER TABLE episodes ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0");
         if (old < 10)
             db.execSQL("ALTER TABLE episodes ADD COLUMN downloadRequest TEXT NOT NULL DEFAULT ''");
+        if (old < 11) {
+            try (Cursor c = db.rawQuery("SELECT id,login,password FROM feeds WHERE login<>'' OR password<>''", null)) {
+                while (c.moveToNext()) {
+                    String id = c.getString(0);
+                    db.execSQL("UPDATE feeds SET login=?,password=? WHERE id=?", new Object[] {
+                        Secrets.seal(id + ":login", c.getString(1)), Secrets.seal(id + ":password", c.getString(2)), id});
+                }
+            }
+        }
+    }
+    @Override
+    public void onConfigure(SQLiteDatabase db) {
+        super.onConfigure(db);
+        try (Cursor c = db.rawQuery("PRAGMA secure_delete=ON", null)) { c.moveToFirst(); }
     }
     @Override
     public void onOpen(SQLiteDatabase db) {

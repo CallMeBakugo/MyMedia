@@ -71,7 +71,7 @@ final class Podcasts {
         db.execSQL("INSERT OR IGNORE INTO feeds(id,url,title) VALUES(?,?,?)",
             new Object[] {id, url, https(url).getHost()});
         db.execSQL("UPDATE feeds SET subscribed=1,login=?,password=?,automatic=? WHERE id=?",
-            new Object[] {login, password, automatic ? 1 : 0, id});
+            new Object[] {Secrets.seal(id + ":login", login), Secrets.seal(id + ":password", password), automatic ? 1 : 0, id});
         return id;
     }
     void clearInbox() {
@@ -111,7 +111,7 @@ final class Podcasts {
         try (Cursor c = db.rawQuery("SELECT url,login,password FROM feeds WHERE id=?", new String[] {feed})) {
             if (!c.moveToFirst())
                 throw new IOException("Subscription unavailable.");
-            auth = new String[] {c.getString(0), c.getString(1), c.getString(2)};
+            auth = new String[] {c.getString(0), Secrets.open(feed + ":login", c.getString(1)), Secrets.open(feed + ":password", c.getString(2))};
         }
         URL origin = https(auth[0]), url = https(address);
         Set<String> visited = new HashSet<>();

@@ -76,8 +76,8 @@ final class ShelfApi {
                 .putString("server", base)
                 .putString("user", username)
                 .putString("scope", scope)
-                .putString("access", access)
-                .putString("refresh", u.optString("refreshToken", ""))
+                .putString("secure.access", Secrets.seal("access", access))
+                .putString("secure.refresh", Secrets.seal("refresh", u.optString("refreshToken", "")))
                 .commit();
         } finally {
             c.disconnect();
@@ -92,14 +92,14 @@ final class ShelfApi {
     private String token() throws IOException {
         synchronized (ShelfApi.class) {
             active();
-            return account.getString("access", "");
+            return Secrets.open("access", account.getString("secure.access", ""));
         }
     }
     private void renew(String expired) throws IOException {
         synchronized (ShelfApi.class) {
             if (!expired.equals(token()))
                 return;
-            String refresh = account.getString("refresh", "");
+            String refresh = Secrets.open("refresh", account.getString("secure.refresh", ""));
             if (refresh.isEmpty())
                 throw new IOException("Sign in to Audiobookshelf again.");
             HttpURLConnection c = open(base + "/auth/refresh", "POST");
@@ -107,8 +107,8 @@ final class ShelfApi {
                 c.setRequestProperty("x-refresh-token", refresh);
                 JSONObject u = read(c).getJSONObject("user");
                 account.edit()
-                    .putString("access", u.getString("accessToken"))
-                    .putString("refresh", u.getString("refreshToken"))
+                    .putString("secure.access", Secrets.seal("access", u.getString("accessToken")))
+                    .putString("secure.refresh", Secrets.seal("refresh", u.getString("refreshToken")))
                     .commit();
             } catch (JSONException e) {
                 throw new IOException("Sign in to Audiobookshelf again.", e);

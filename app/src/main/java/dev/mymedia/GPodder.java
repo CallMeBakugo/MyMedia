@@ -23,7 +23,7 @@ final class GPodder {
         account = lib.context.getSharedPreferences("nextcloudPodcasts", 0);
         base = account.getString("base", "");
         user = account.getString("user", "");
-        password = account.getString("password", "");
+        password = Secrets.open("password", account.getString("secure.password", ""));
     }
     static String server(String input) throws IOException {
         URL url = Podcasts.https(input.trim());
@@ -60,7 +60,7 @@ final class GPodder {
         previous.account.edit()
             .putString("base", base)
             .putString("user", user)
-            .putString("password", pass)
+            .putString("secure.password", Secrets.seal("password", pass))
             .commit();
     }
     JSONObject request(String route, Object body) throws Exception {

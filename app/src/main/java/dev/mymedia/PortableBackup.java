@@ -84,6 +84,8 @@ final class PortableBackup {
                                         w.nullValue();
                                     else if (c.getType(i) == Cursor.FIELD_TYPE_INTEGER)
                                         w.value(c.getLong(i));
+                                    else if (t == 0 && (i == 5 || i == 6))
+                                        w.value(Secrets.open(c.getString(0) + (i == 5 ? ":login" : ":password"), c.getString(i)));
                                     else
                                         w.value(c.getString(i));
                                 }
@@ -178,12 +180,13 @@ final class PortableBackup {
             throw new IOException("Could not write settings.");
     }
     static void restore(Library lib, Uri uri, char[] pass) throws Exception {
-        File verified = File.createTempFile("restore", ".gz", lib.context.getCacheDir());
+        File verified = File.createTempFile("restore", ".encrypted", lib.context.getCacheDir());
+        byte[] salt = new byte[16], nonce = new byte[12];
         try {
             try (DataInputStream in =
                      new DataInputStream(lib.context.getContentResolver().openInputStream(uri));
                 OutputStream out = new FileOutputStream(verified)) {
-                byte[] magic = new byte[MAGIC.length], salt = new byte[16], nonce = new byte[12];
+                byte[] magic = new byte[MAGIC.length];
                 in.readFully(magic);
                 if (!Arrays.equals(magic, MAGIC))
                     throw new IOException("Unknown backup version.");
@@ -193,16 +196,16 @@ final class PortableBackup {
                 byte[] buf = new byte[65536];
                 int n;
                 while ((n = in.read(buf)) != -1) {
-                    byte[] part = c.update(buf, 0, n);
-                    if (part != null)
-                        out.write(part);
+                    c.update(buf, 0, n);
+                    out.write(buf, 0, n);
                 }
-                out.write(c.doFinal());
+                c.doFinal();
             }
             SQLiteDatabase db = lib.getWritableDatabase();
             JSONObject settings = null, video = null;
             try (JsonReader r = new JsonReader(
-                     new InputStreamReader(new GZIPInputStream(new FileInputStream(verified)), "UTF-8"))) {
+                     new InputStreamReader(new GZIPInputStream(new CipherInputStream(new FileInputStream(verified),
+                         cipher(pass, salt, nonce, Cipher.DECRYPT_MODE))), "UTF-8"))) {
                 db.beginTransaction();
                 try {
                     r.beginObject();
@@ -275,6 +278,10 @@ final class PortableBackup {
                                     row[i] = r.nextString();
                             }
                             r.endArray();
+                            if (name.equals("feeds")) {
+                                row[5] = Secrets.seal(row[0] + ":login", (String) row[5]);
+                                row[6] = Secrets.seal(row[0] + ":password", (String) row[6]);
+                            }
                             db.execSQL(sql, row);
                         }
                         r.endArray();

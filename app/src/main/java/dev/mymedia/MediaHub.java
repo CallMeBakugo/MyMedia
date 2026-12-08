@@ -436,7 +436,7 @@ final class MediaHub {
         if (!existing.isEmpty()) {
             url.setText(lib.value("SELECT url FROM feeds WHERE id=?", existing));
             url.setEnabled(false);
-            login.setText(lib.value("SELECT login FROM feeds WHERE id=?", existing));
+            login.setText(Secrets.open(existing + ":login", lib.value("SELECT login FROM feeds WHERE id=?", existing)));
         }
         form.addView(url);
         form.addView(login);

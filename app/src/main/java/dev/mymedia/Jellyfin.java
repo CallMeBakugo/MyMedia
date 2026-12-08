@@ -12,7 +12,7 @@ final class Jellyfin {
     final String base, token, user, scope;
     private String displayName = "";
     Jellyfin(Library lib) {
-        this(lib, lib.prefs.getString("server", ""), lib.prefs.getString("token", ""),
+        this(lib, lib.prefs.getString("server", ""), Secrets.open("token", lib.prefs.getString("secure.token", "")),
             lib.prefs.getString("user", ""));
     }
     private Jellyfin(Library lib, String base, String token, String user) {
@@ -41,7 +41,7 @@ final class Jellyfin {
     void remember() {
         lib.prefs.edit()
             .putString("server", base)
-            .putString("token", token)
+            .putString("secure.token", Secrets.seal("token", token))
             .putString("user", user)
             .putString("jellyfinName", displayName)
             .putString("scope", scope)

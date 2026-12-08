@@ -62,7 +62,7 @@ final class HistoryImport {
                             feeds.put(c.getLong(0), id);
                             pod.db.execSQL(
                                 "INSERT OR IGNORE INTO feeds(id,url,title,login,password) VALUES(?,?,?,?,?)",
-                                new Object[] {id, url, text(c, 1), text(c, 3), text(c, 4)});
+                                new Object[] {id, url, text(c, 1), Secrets.seal(id + ":login", text(c, 3)), Secrets.seal(id + ":password", text(c, 4))});
                         }
                     }
                     List<String> columns;
