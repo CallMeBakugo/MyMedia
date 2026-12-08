@@ -544,39 +544,30 @@ final class MediaHub {
             .show();
     }
     void inboxAction(String id, boolean download) {
-        if (!download) {
-            pod.db.execSQL("UPDATE episodes SET inbox=0,wanted=CASE WHEN wanted=1 THEN 0 ELSE wanted END WHERE id=?",
-                new Object[] {id});
-            a.toast("Dismissed from inbox.");
-        } else if (pod.ready(id)) {
-            a.toast("Already downloaded.");
-        } else {
-            if ("2".equals(lib.value("SELECT wanted FROM episodes WHERE id=? AND error=''", id))) {
-                a.toast("Already queued for download.");
-                return;
-            }
-            DownloadPrompt.show(a, pod.episode(id).title, () -> {
-                DownloadPrompt.Size size = new DownloadPrompt.Size();
-                size.add(pod.downloadSize(id));
-                return size;
-            }, () -> queueEpisode(id));
+        if (download) {
+            downloadEpisode(id, false);
             return;
         }
+        pod.db.execSQL("UPDATE episodes SET inbox=0,wanted=CASE WHEN wanted=1 THEN 0 ELSE wanted END WHERE id=?",
+            new Object[] {id});
+        a.toast("Dismissed from inbox.");
         PodcastJobs.schedule(lib);
         redraw();
     }
-    private void queueEpisode(String id) {
-        if (pod.ready(id))
-            return;
-        ContentValues request = new ContentValues();
-        request.put("wanted", 2);
-        request.put("downloadRequest", UUID.randomUUID().toString());
-        request.put("error", "");
-        int changed =
-            pod.db.update("episodes", request, "id=? AND (wanted<>2 OR error<>'')", new String[] {id});
-        a.toast(changed == 0    ? "Already queued for download."
-                : lib.offline() ? "Queued for when offline mode is off."
-                                : "Queued for download.");
+    private void downloadEpisode(String id, boolean confirmed) {
+        switch (pod.chooseDownload(id, confirmed)) {
+            case CONFIRM -> {
+                DownloadPrompt.show(a, pod.episode(id).title, () -> {
+                    DownloadPrompt.Size size = new DownloadPrompt.Size();
+                    size.add(pod.downloadSize(id));
+                    return size;
+                }, () -> downloadEpisode(id, true));
+                return;
+            }
+            case ON_PHONE -> a.toast("Already downloaded.");
+            case ALREADY_QUEUED -> a.toast("Already queued for download.");
+            case QUEUED -> a.toast(lib.offline() ? "Queued for when offline mode is off." : "Queued for download.");
+        }
         PodcastJobs.schedule(lib);
         redraw();
     }

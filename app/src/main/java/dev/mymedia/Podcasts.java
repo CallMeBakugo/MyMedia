@@ -458,6 +458,30 @@ final class Podcasts {
             return connect(c.getString(0), c.getString(1), range);
         }
     }
+    enum DownloadChoice { CONFIRM, QUEUED, ALREADY_QUEUED, ON_PHONE }
+
+    DownloadChoice chooseDownload(String id, boolean confirmed) {
+        synchronized (Podcasts.class) {
+            DownloadChoice choice;
+            ContentValues changes = new ContentValues();
+            if (ready(id)) {
+                choice = DownloadChoice.ON_PHONE;
+            } else if ("2".equals(lib.value("SELECT wanted FROM episodes WHERE id=? AND error=''", id))) {
+                choice = DownloadChoice.ALREADY_QUEUED;
+            } else {
+                if (!confirmed)
+                    return DownloadChoice.CONFIRM;
+                changes.put("wanted", 2);
+                changes.put("downloadRequest", UUID.randomUUID().toString());
+                changes.put("error", "");
+                choice = DownloadChoice.QUEUED;
+            }
+            changes.put("inbox", 0);
+            db.update("episodes", changes, "id=?", new String[] {id});
+            return choice;
+        }
+    }
+
     int clearPendingDownloads() {
         synchronized (Podcasts.class) {
             android.content.ContentValues cleared = new android.content.ContentValues();

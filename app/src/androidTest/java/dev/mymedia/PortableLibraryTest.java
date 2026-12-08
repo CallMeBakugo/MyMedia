@@ -48,6 +48,40 @@ public class PortableLibraryTest {
         }
     }
     @Test
+    public void choosingADownloadClearsOnlyThatInboxEntry() throws Exception {
+        String url = "https://example.invalid/choices";
+        String feed = pod.subscribe(url, "", "", false);
+        String xml = "<rss><channel><item><guid>one</guid><enclosure url='/one.mp3'/></item>"
+            + "<item><guid>two</guid><enclosure url='/two.mp3'/></item></channel></rss>";
+        Podcasts.Feed data = Podcasts.parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)), new URL(url));
+        pod.merge(feed, url, data);
+        String id = Podcasts.episodeId(feed, "one", ""), other = Podcasts.episodeId(feed, "two", "");
+        pod.db.execSQL("UPDATE episodes SET position=12000 WHERE id=?", new Object[] {id});
+        lib.prefs.edit().putBoolean("offline", true).commit();
+        assertEquals(Podcasts.DownloadChoice.CONFIRM, pod.chooseDownload(id, false));
+        assertEquals("1", lib.value("SELECT inbox FROM episodes WHERE id=? AND wanted=0", id));
+        assertEquals(Podcasts.DownloadChoice.QUEUED, pod.chooseDownload(id, true));
+        pod.merge(feed, url, data);
+        assertEquals("0", lib.value("SELECT inbox FROM episodes WHERE id=? AND wanted=2 AND played=0 AND position=12000", id));
+        assertEquals("1", lib.value("SELECT inbox FROM episodes WHERE id=? AND wanted=0", other));
+
+        // A pending request from an earlier version can still have an inbox entry.
+        String request = lib.value("SELECT downloadRequest FROM episodes WHERE id=?", id);
+        assertFalse(request.isEmpty());
+        pod.db.execSQL("UPDATE episodes SET inbox=1 WHERE id=?", new Object[] {id});
+        assertEquals(Podcasts.DownloadChoice.ALREADY_QUEUED, pod.chooseDownload(id, false));
+        assertEquals(request, lib.value("SELECT downloadRequest FROM episodes WHERE id=? AND inbox=0 AND wanted=2", id));
+
+        // An automatic transfer can finish while the size confirmation is open.
+        assertEquals(Podcasts.DownloadChoice.CONFIRM, pod.chooseDownload(other, false));
+        File copy = pod.file(other);
+        copy.getParentFile().mkdirs();
+        try (FileOutputStream out = new FileOutputStream(copy)) { out.write(1); }
+        assertEquals(Podcasts.DownloadChoice.ON_PHONE, pod.chooseDownload(other, true));
+        assertEquals("0", lib.value("SELECT inbox FROM episodes WHERE id=? AND wanted=0 AND played=0", other));
+        assertTrue(pod.ready(other));
+    }
+    @Test
     public void clearPendingOnlyResetsDownloadRequests() throws Exception {
         String feed = pod.subscribe("https://example.invalid/pending", "", "", true);
         String done = Podcasts.episodeId(feed, "done", ""), pending = Podcasts.episodeId(feed, "pending", ""),
