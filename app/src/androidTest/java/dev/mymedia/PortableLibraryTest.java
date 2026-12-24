@@ -37,9 +37,20 @@ public class PortableLibraryTest {
 
     @Test public void migratesLegacyCredentialsOnReopen() throws Exception {
         String url = "https://example.invalid/private";
-        String feed = pod.subscribe(url, "", "", false);
-        pod.db.execSQL("UPDATE feeds SET login='old-user',password='old-pass' WHERE id=?", new Object[]{feed});
-        pod.db.setVersion(10);
+        String feed = Podcasts.hash(url), audio = url + "/audio?token=private", id = Podcasts.episodeId(feed, "", audio);
+        // Build the pre-Keystore podcast tables, including the URL-keyed sync baseline.
+        lib.close();
+        File file = isolated.getDatabasePath("library.db");
+        SQLiteDatabase.deleteDatabase(file);
+        try (SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(file, null)) {
+            lib.onUpgrade(db, 2, 10);
+            db.execSQL("INSERT INTO feeds(id,url,title,login,password) VALUES(?,?,'Demo','old-user','old-pass')",
+                new Object[] {feed, url});
+            db.execSQL("INSERT INTO episodes(id,feed,title,url,guid,website) VALUES(?,?,'One',?,?,?)",
+                new Object[] {id, feed, audio, audio, audio});
+            db.execSQL("INSERT INTO gp_sub VALUES(?,1)", new Object[] {url});
+            db.setVersion(10);
+        }
         lib.prefs.edit().putString("token", "old-jellyfin").commit();
         isolated.getSharedPreferences("audiobookshelf", 0).edit()
             .putString("access", "old-access").putString("refresh", "old-refresh").commit();
@@ -47,6 +58,16 @@ public class PortableLibraryTest {
         lib.close();
         for (int attempt = 0; attempt < 2; attempt++) {
             try (Library upgraded = new Library(isolated)) {
+                assertEquals(feed, upgraded.value("SELECT feed FROM gp_sub WHERE active=1"));
+                assertEquals(Podcasts.hash(audio), upgraded.value("SELECT urlHash FROM episodes WHERE id=?", id));
+                String rss = upgraded.value("SELECT url FROM feeds WHERE id=?", feed);
+                assertFalse(rss.contains(url));
+                assertEquals(url, Secrets.open(feed + ":url", rss));
+                for (String column : new String[] {"url", "guid", "website"}) {
+                    String raw = upgraded.value("SELECT " + column + " FROM episodes WHERE id=?", id);
+                    assertFalse(raw.contains("private"));
+                    assertEquals(audio, Secrets.open(id + ":" + column, raw));
+                }
                 String stored = upgraded.value("SELECT password FROM feeds WHERE id=?", feed);
                 assertNotEquals("old-pass", stored);
                 assertEquals("old-pass", Secrets.open(feed + ":password", stored));
@@ -355,7 +376,7 @@ public class PortableLibraryTest {
         pod.merge(feed, url, data);
         String id = Podcasts.episodeId(feed, "1", ""), notes = data.entries.get(0).notes;
         assertTrue(notes.contains("the map"));
-        assertEquals("https://example.invalid/shows/episode", lib.value("SELECT website FROM episodes WHERE id=?", id));
+        assertEquals("https://example.invalid/shows/episode", Secrets.open(id + ":website", lib.value("SELECT website FROM episodes WHERE id=?", id)));
         pod.db.execSQL("UPDATE episodes SET position=15000 WHERE id=?", new Object[]{id});
         pod.archive(feed);
         assertEquals("0", lib.value("SELECT wanted FROM episodes WHERE id=?", id));
@@ -403,8 +424,12 @@ public class PortableLibraryTest {
         String url = "https://example.invalid/audio";
         String feed = pod.subscribe(url, "", "", false);
         String id = Podcasts.episodeId(feed, "p1", "");
-        pod.db.execSQL("INSERT INTO episodes(id,feed,title,url,guid,inbox,position) VALUES(?,?,?,?,?,1,0)",
-            new Object[] {id, feed, "One", url + "/new-location", "p1"});
+        Podcasts.Feed data = new Podcasts.Feed();
+        Podcasts.Entry entry = new Podcasts.Entry();
+        entry.url = url + "/new-location";
+        entry.guid = "p1";
+        data.entries.add(entry);
+        pod.merge(feed, url, data);
         org.json.JSONObject action = new org.json.JSONObject()
                                          .put("action", "PLAY")
                                          .put("podcast", url)
@@ -417,6 +442,10 @@ public class PortableLibraryTest {
         GPodder sync = new GPodder(lib);
         sync.receive(actions);
         assertEquals(18000, pod.episode(id).resumeMs);
+        action.remove("guid");
+        action.put("episode", entry.url).put("timestamp", "2024-01-03T12:01:00+00:00").put("position", 19);
+        sync.receive(actions);
+        assertEquals(19000, pod.episode(id).resumeMs);
         assertEquals("0", lib.value("SELECT syncDirty FROM episodes WHERE id=?", id));
         pod.db.execSQL("UPDATE episodes SET position=90000 WHERE id=?", new Object[] {id});
         sync.receive(actions);
@@ -426,6 +455,96 @@ public class PortableLibraryTest {
         sync.receive(actions);
         assertEquals("1", lib.value("SELECT played FROM episodes WHERE id=?", id));
         assertEquals("0", lib.value("SELECT inbox FROM episodes WHERE id=?", id));
+    }
+
+    @Test
+    public void onlyFollowedCredentialFreePlaysLeaveTheDevice() throws Exception {
+        String base = "https://example.invalid/", bad = "https://user:secret@example.invalid/";
+        GPodder.configure(lib, base, "first", "");
+        for (String name : new String[] {"followed", "archived", "unfollowed", "badFeed", "badAudio"}) {
+            String url = base + name, feed = pod.subscribe(url, "", "", false);
+            Podcasts.Feed data = new Podcasts.Feed();
+            Podcasts.Entry entry = new Podcasts.Entry();
+            entry.url = url + "/episode?token=demo";
+            data.entries.add(entry);
+            pod.merge(feed, url, data);
+            String id = Podcasts.episodeId(feed, "", entry.url);
+            assertFalse(lib.value("SELECT url FROM episodes WHERE id=?", id).contains("token=demo"));
+            if (name.equals("archived")) pod.archive(feed);
+            if (name.equals("unfollowed")) pod.unsubscribe(feed);
+            if (name.equals("badFeed"))
+                pod.db.execSQL("UPDATE feeds SET url=? WHERE id=?", new Object[] {Secrets.seal(feed + ":url", bad), feed});
+            if (name.equals("badAudio"))
+                pod.db.execSQL("UPDATE episodes SET url=? WHERE id=?", new Object[] {Secrets.seal(id + ":url", bad), id});
+        }
+        pod.db.execSQL("UPDATE episodes SET position=9000");
+        for (String account : new String[] {"first", "second"}) {
+            GPodder.configure(lib, base, account, "");
+            org.json.JSONArray pending = new GPodder(lib).pending(new ArrayList<>());
+            assertEquals(1, pending.length());
+            assertEquals(base + "followed", pending.getJSONObject(0).getString("podcast"));
+            assertEquals(base + "followed/episode?token=demo", pending.getJSONObject(0).getString("episode"));
+        }
+        Uri backup = Uri.fromFile(new File(testDir, "legacy.mmbackup"));
+        char[] pass = "demo backup".toCharArray();
+        PortableBackup.write(lib, backup, pass);
+        pod.db.delete("feeds", null, null);
+        pod.db.delete("episodes", null, null);
+        try {
+            PortableBackup.restore(lib, backup, pass);
+            fail("Restored credentials in a URL");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("embedded credentials"));
+        }
+        assertEquals("0", lib.value("SELECT COUNT(*) FROM feeds"));
+    }
+
+    @Test
+    public void deviceIdIsStableOnlyForTheSameServerBase() {
+        lib.prefs.edit().putString("device", "legacy").commit();
+        String id = Jellyfin.deviceId(lib, "https://EXAMPLE.invalid:443/base/");
+        assertNotEquals("legacy", id);
+        assertEquals(id, Jellyfin.deviceId(lib, "https://example.invalid/x/../base"));
+        for (String base : new String[] {"https://other.invalid/base", "https://example.invalid:444/base",
+                "https://example.invalid/Base"})
+            assertNotEquals(id, Jellyfin.deviceId(lib, base));
+    }
+
+    @Test
+    public void accessFollowsFoldersQueuesTransfersAndCopies() throws Exception {
+        String tree = "content://example.invalid/tree/root", child = tree + "/document/song";
+        int read = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        int both = read | android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+        for (String key : new String[] {"tree", "videoTree", "bookTree"}) {
+            lib.prefs.edit().putString(key, tree).commit();
+            assertEquals(both, PhoneFolders.requiredAccess(lib, tree));
+            lib.prefs.edit().remove(key).commit();
+        }
+        for (String key : new String[] {"browseMusic", "browseVideos"}) {
+            lib.prefs.edit().putStringSet(key, Collections.singleton(tree)).commit();
+            assertEquals(read, PhoneFolders.requiredAccess(lib, tree));
+            lib.prefs.edit().remove(key).commit();
+        }
+        Track track = new Track();
+        track.uri = child;
+        for (String key : new String[] {"queue", "pod.queue"}) {
+            lib.prefs.edit().putString(key, new org.json.JSONArray().put(track.json()).toString()).commit();
+            assertEquals(read, PhoneFolders.requiredAccess(lib, tree));
+            assertEquals(read, PhoneFolders.requiredAccess(lib, child));
+            lib.prefs.edit().remove(key).commit();
+        }
+        for (String table : new String[] {"jobs", "book_jobs", "copies", "book_files"}) {
+            boolean job = table.endsWith("jobs");
+            pod.db.execSQL("INSERT INTO " + table + "(id," + (job ? "tree" : "uri") + ") VALUES('one',?)",
+                new Object[] {job ? tree : child});
+            assertEquals(both, PhoneFolders.requiredAccess(lib, tree));
+            if (table.equals("jobs")) {
+                pod.db.execSQL("UPDATE jobs SET tree='other',partial=?", new Object[] {child});
+                assertEquals(both, PhoneFolders.requiredAccess(lib, tree));
+            }
+            pod.db.delete(table, null, null);
+            assertEquals(0, PhoneFolders.requiredAccess(lib, tree));
+        }
     }
 
     @Test
@@ -493,6 +612,9 @@ public class PortableLibraryTest {
                     + "FeedMedia(feeditem,download_url,position,played_duration,last_played_time)");
                 db.execSQL("INSERT INTO Feeds VALUES(1,'Private demo',?,'member','synthetic')",
                     new Object[] {feedUrl});
+                db.execSQL("INSERT INTO Feeds VALUES(2,'Bad','https://member:pass@example.invalid/feed','','')");
+                db.execSQL("INSERT INTO FeedItems VALUES(2,1,'bad','Invalid',0,0,'','')");
+                db.execSQL("INSERT INTO FeedMedia VALUES(2,'https://member:pass@example.invalid/audio',0,0,0)");
                 db.execSQL("INSERT INTO FeedItems VALUES(1,1,'ep','Episode',0,0,'Saved notes','https://example.invalid/ep')");
                 db.execSQL("INSERT INTO FeedMedia "
                     + "VALUES(1,'https://example.invalid/episode',123456,1800000000,1782864000000)");
@@ -500,8 +622,10 @@ public class PortableLibraryTest {
             HistoryImport.antenna(pod, Uri.fromFile(antenna));
             HistoryImport.antenna(pod, Uri.fromFile(antenna));
             assertEquals("1800000000", lib.value("SELECT ms FROM imported_time WHERE item=?", id));
+            assertEquals("1", lib.value("SELECT COUNT(*) FROM feeds"));
+            assertEquals("1", lib.value("SELECT COUNT(*) FROM episodes"));
             assertEquals("Saved notes", lib.value("SELECT notes FROM episodes WHERE id=?", id));
-            assertEquals("https://example.invalid/ep", lib.value("SELECT website FROM episodes WHERE id=?", id));
+            assertEquals("https://example.invalid/ep", Secrets.open(id + ":website", lib.value("SELECT website FROM episodes WHERE id=?", id)));
             assertEquals("2026-07", lib.value("SELECT month FROM imported_time WHERE item=?", id));
             assertEquals(123456, pod.episode(id).resumeMs);
             pod.db.execSQL("INSERT INTO listening VALUES('2026-11-29','Music',?,'Recorded song',60000)",
@@ -523,6 +647,11 @@ public class PortableLibraryTest {
             for (int i = 0; i < 2; i++)
                 PortableBackup.restore(lib, Uri.fromFile(backup), pass);
             assertEquals("1800000000", lib.value("SELECT ms FROM imported_time WHERE item=?", id));
+            assertEquals(feedUrl, Secrets.open(feed + ":url", lib.value("SELECT url FROM feeds WHERE id=?", feed)));
+            assertEquals("https://example.invalid/episode", Secrets.open(id + ":url",
+                lib.value("SELECT url FROM episodes WHERE id=?", id)));
+            assertEquals(Podcasts.hash("https://example.invalid/episode"),
+                lib.value("SELECT urlHash FROM episodes WHERE id=?", id));
             assertEquals("60000", lib.value("SELECT ms FROM listening WHERE item=?", id));
             String stored = lib.value("SELECT password FROM feeds WHERE id=?", feed);
             assertNotEquals("synthetic", stored);

@@ -15,6 +15,7 @@ import org.json.*;
 
 final class PortableBackup {
     static final byte[] MAGIC = {'M', 'y', 'M', 'e', 'd', 'i', 'a', 1};
+    private static final Set<String> SEALED = Set.of("url", "login", "password", "guid", "website");
     static final String[] TABLES = {
         "feeds", "episodes", "listening", "imported_time", "watch", "tracks", "books", "book_progress"};
     static final String[] COLUMNS = {"id,url,title,automatic,checked,login,password,subscribed",
@@ -84,8 +85,8 @@ final class PortableBackup {
                                         w.nullValue();
                                     else if (c.getType(i) == Cursor.FIELD_TYPE_INTEGER)
                                         w.value(c.getLong(i));
-                                    else if (t == 0 && (i == 5 || i == 6))
-                                        w.value(Secrets.open(c.getString(0) + (i == 5 ? ":login" : ":password"), c.getString(i)));
+                                    else if ((t == 0 || t == 1) && SEALED.contains(c.getColumnName(i)))
+                                        w.value(Secrets.open(c.getString(0) + ":" + c.getColumnName(i), c.getString(i)));
                                     else
                                         w.value(c.getString(i));
                                 }
@@ -226,8 +227,9 @@ final class PortableBackup {
                         if (t < 0)
                             throw new IOException("Unknown backup section.");
                         String[] cols = COLUMNS[t].split(",");
-                        String sql = "INSERT INTO " + name + "(" + COLUMNS[t] + ") VALUES("
-                            + String.join(",", Collections.nCopies(cols.length, "?")) + ") ON CONFLICT("
+                        boolean episodes = name.equals("episodes");
+                        String sql = "INSERT INTO " + name + "(" + COLUMNS[t] + (episodes ? ",urlHash" : "") + ") VALUES("
+                            + String.join(",", Collections.nCopies(cols.length + (episodes ? 1 : 0), "?")) + ") ON CONFLICT("
                             + (name.equals("listening")            ? "day,kind,item"
                                     : name.equals("imported_time") ? "item"
                                                                    : "id")
@@ -279,8 +281,19 @@ final class PortableBackup {
                             }
                             r.endArray();
                             if (name.equals("feeds")) {
+                                Podcasts.https((String) row[1]);
+                                if (!Podcasts.hash((String) row[1]).equals(row[0]))
+                                    throw new IOException("Invalid feed ID.");
+                                row[1] = Secrets.seal(row[0] + ":url", (String) row[1]);
                                 row[5] = Secrets.seal(row[0] + ":login", (String) row[5]);
                                 row[6] = Secrets.seal(row[0] + ":password", (String) row[6]);
+                            } else if (episodes) {
+                                Podcasts.https((String) row[3]);
+                                row = Arrays.copyOf(row, row.length + 1);
+                                row[cols.length] = Podcasts.hash((String) row[3]);
+                                row[3] = Secrets.seal(row[0] + ":url", (String) row[3]);
+                                row[9] = Secrets.seal(row[0] + ":website", EpisodeNotes.webUrl("", (String) row[9]));
+                                row[10] = Secrets.seal(row[0] + ":guid", (String) row[10]);
                             }
                             db.execSQL(sql, row);
                         }

@@ -46,6 +46,32 @@ final class Podcasts {
             + "PRIMARY KEY(day,kind,item))");
         db.execSQL("CREATE TABLE imported_time(item TEXT PRIMARY KEY,month TEXT,title TEXT,ms INTEGER)");
     }
+    // SQLiteOpenHelper runs the whole migration in one transaction. Resolve the old
+    // sync baseline before replacing the feed URLs with randomized ciphertext.
+    static void protectUrls(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE gp_feed(feed TEXT PRIMARY KEY,active INTEGER NOT NULL)");
+        db.execSQL("INSERT INTO gp_feed SELECT f.id,g.active FROM gp_sub g JOIN feeds f ON f.url=g.url");
+        db.execSQL("DROP TABLE gp_sub");
+        db.execSQL("ALTER TABLE gp_feed RENAME TO gp_sub");
+        db.execSQL("DROP INDEX episode_enclosure");
+        db.execSQL("ALTER TABLE episodes ADD COLUMN urlHash TEXT NOT NULL DEFAULT ''");
+        try (Cursor c = db.rawQuery("SELECT id,url FROM feeds ORDER BY rowid", null)) {
+            while (c.moveToNext()) {
+                String id = c.getString(0);
+                db.execSQL("UPDATE feeds SET url=? WHERE id=?",
+                    new Object[] {Secrets.seal(id + ":url", c.getString(1)), id});
+            }
+        }
+        try (Cursor c = db.rawQuery("SELECT id,url,guid,website FROM episodes ORDER BY rowid", null)) {
+            while (c.moveToNext()) {
+                String id = c.getString(0), url = c.getString(1);
+                db.execSQL("UPDATE episodes SET url=?,urlHash=?,guid=?,website=? WHERE id=?",
+                    new Object[] {Secrets.seal(id + ":url", url), hash(url), Secrets.seal(id + ":guid", c.getString(2)),
+                        Secrets.seal(id + ":website", c.getString(3)), id});
+            }
+        }
+        db.execSQL("CREATE INDEX episode_enclosure ON episodes(feed,urlHash)");
+    }
     private static final int MAX_REDIRECTS = 20;
     static String hash(String s) {
         try {
@@ -59,17 +85,26 @@ final class Podcasts {
         }
     }
     static URL https(String value) throws IOException {
+        if (value == null) throw new IOException("Missing HTTPS address.");
         URL url = new URL(value);
         if (!"https".equalsIgnoreCase(url.getProtocol()) || url.getHost().isEmpty()
             || url.getUserInfo() != null)
             throw new IOException("Use an HTTPS feed address without embedded credentials.");
         return url;
     }
+    static boolean validUrl(String value) {
+        try {
+            https(value);
+            return true;
+        } catch (IOException invalid) {
+            return false;
+        }
+    }
     String subscribe(String url, String login, String password, boolean automatic) throws IOException {
         url = https(url.trim()).toExternalForm();
         String id = hash(url);
         db.execSQL("INSERT OR IGNORE INTO feeds(id,url,title) VALUES(?,?,?)",
-            new Object[] {id, url, https(url).getHost()});
+            new Object[] {id, Secrets.seal(id + ":url", url), https(url).getHost()});
         db.execSQL("UPDATE feeds SET subscribed=1,login=?,password=?,automatic=? WHERE id=?",
             new Object[] {Secrets.seal(id + ":login", login), Secrets.seal(id + ":password", password), automatic ? 1 : 0, id});
         return id;
@@ -111,7 +146,8 @@ final class Podcasts {
         try (Cursor c = db.rawQuery("SELECT url,login,password FROM feeds WHERE id=?", new String[] {feed})) {
             if (!c.moveToFirst())
                 throw new IOException("Subscription unavailable.");
-            auth = new String[] {c.getString(0), Secrets.open(feed + ":login", c.getString(1)), Secrets.open(feed + ":password", c.getString(2))};
+            auth = new String[] {Secrets.open(feed + ":url", c.getString(0)),
+                Secrets.open(feed + ":login", c.getString(1)), Secrets.open(feed + ":password", c.getString(2))};
         }
         URL origin = https(auth[0]), url = https(address);
         Set<String> visited = new HashSet<>();
@@ -284,7 +320,7 @@ final class Podcasts {
         return out.toByteArray();
     }
     void refresh(String id) throws Exception {
-        String address = lib.value("SELECT url FROM feeds WHERE id=? AND subscribed=1", id);
+        String address = Secrets.open(id + ":url", lib.value("SELECT url FROM feeds WHERE id=? AND subscribed=1", id));
         if (address.isEmpty()) return;
         HttpURLConnection conn = connect(id, address, null);
         Feed data;
@@ -309,18 +345,17 @@ final class Podcasts {
                 if (!seen.add(key))
                     continue;
                 int inbox = !first || count < 3 ? 1 : 0;
-                db.execSQL("INSERT OR IGNORE INTO episodes(id,feed,title,url,published,inbox,wanted) "
-                        + "VALUES(?,?,?,?,?,?,?)",
-                    new Object[] {key, id, e.title, e.url, e.date, inbox, auto ? inbox : 0});
-                db.execSQL("UPDATE episodes SET "
-                        + "bytes=CASE WHEN ?>0 THEN ? WHEN url=? THEN bytes ELSE 0 "
-                        + "END,title=?,url=?,published=?,guid=COALESCE(NULLIF(?,''),guid),notes=COALESCE("
-                        + "NULLIF("
-                        + "?,''),notes),"
-                        + "website=COALESCE(NULLIF(?,''),website),total=CASE WHEN total<=1 AND ?>0 THEN ? ELSE "
-                        + "total END WHERE id=?",
-                    new Object[] {e.bytes, e.bytes, e.url, e.title, e.url, e.date, e.guid, e.notes, e.website,
-                        e.durationSeconds, e.durationSeconds, key});
+                db.execSQL("INSERT INTO episodes(id,feed,title,url,urlHash,published,inbox,wanted,bytes,guid,"
+                        + "notes,website,total) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                        + "bytes=CASE WHEN excluded.bytes>0 THEN excluded.bytes WHEN urlHash=excluded.urlHash "
+                        + "THEN bytes ELSE 0 END,title=excluded.title,url=excluded.url,urlHash=excluded.urlHash,"
+                        + "published=excluded.published,guid=COALESCE(NULLIF(excluded.guid,''),guid),"
+                        + "notes=COALESCE(NULLIF(excluded.notes,''),notes),"
+                        + "website=COALESCE(NULLIF(excluded.website,''),website),"
+                        + "total=CASE WHEN total<=1 AND excluded.total>0 THEN excluded.total ELSE total END",
+                    new Object[] {key, id, e.title, Secrets.seal(key + ":url", e.url), hash(e.url), e.date,
+                        inbox, auto ? inbox : 0, e.bytes, Secrets.seal(key + ":guid", e.guid), e.notes,
+                        Secrets.seal(key + ":website", e.website), e.durationSeconds});
                 count++;
             }
             db.execSQL("UPDATE feeds SET title=?,checked=?,error='' WHERE id=?",
@@ -405,7 +440,7 @@ final class Podcasts {
             long bytes = c.getLong(0);
             if (bytes > 0 || lib.offline())
                 return bytes;
-            String feed = c.getString(1), url = c.getString(2);
+            String feed = c.getString(1), url = Secrets.open(id + ":url", c.getString(2));
             try {
                 HttpURLConnection head = connect(feed, url, null, "HEAD");
                 try {
@@ -430,8 +465,8 @@ final class Podcasts {
                 }
             }
             if (bytes > 0)
-                db.execSQL("UPDATE episodes SET bytes=? WHERE id=? AND url=? AND bytes=0",
-                    new Object[] {bytes, id, url});
+                db.execSQL("UPDATE episodes SET bytes=? WHERE id=? AND urlHash=? AND bytes=0",
+                    new Object[] {bytes, id, hash(url)});
             return bytes;
         }
     }
@@ -455,7 +490,7 @@ final class Podcasts {
         try (Cursor c = db.rawQuery("SELECT feed,url FROM episodes WHERE id=?", new String[] {id})) {
             if (!c.moveToFirst())
                 throw new IOException("Episode unavailable.");
-            return connect(c.getString(0), c.getString(1), range);
+            return connect(c.getString(0), Secrets.open(id + ":url", c.getString(1)), range);
         }
     }
     enum DownloadChoice { CONFIRM, QUEUED, ALREADY_QUEUED, ON_PHONE }

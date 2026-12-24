@@ -20,7 +20,7 @@ final class Library extends SQLiteOpenHelper {
         return instance;
     }
     Library(Context c) {
-        super(c, "library.db", null, 11);
+        super(c, "library.db", null, 12);
         context = c;
         prefs = c.getSharedPreferences("library", 0);
         Secrets.migrate(prefs, "token");
@@ -33,7 +33,7 @@ final class Library extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE copies(id TEXT PRIMARY KEY, uri TEXT NOT NULL)");
         db.execSQL("CREATE TABLE jobs(id TEXT PRIMARY KEY, tree TEXT NOT NULL, partial TEXT DEFAULT '', "
             + "error TEXT DEFAULT '')");
-        onUpgrade(db, 1, 11);
+        onUpgrade(db, 1, 12);
     }
     public void onUpgrade(SQLiteDatabase db, int old, int next) {
         if (old < 7)
@@ -67,7 +67,7 @@ final class Library extends SQLiteOpenHelper {
             db.execSQL("ALTER TABLE episodes ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0");
         if (old < 10)
             db.execSQL("ALTER TABLE episodes ADD COLUMN downloadRequest TEXT NOT NULL DEFAULT ''");
-        if (old < 11) {
+        if (old < 11 && next >= 11) {
             try (Cursor c = db.rawQuery("SELECT id,login,password FROM feeds WHERE login<>'' OR password<>''", null)) {
                 while (c.moveToNext()) {
                     String id = c.getString(0);
@@ -76,6 +76,8 @@ final class Library extends SQLiteOpenHelper {
                 }
             }
         }
+        if (old < 12 && next >= 12)
+            Podcasts.protectUrls(db);
     }
     @Override
     public void onConfigure(SQLiteDatabase db) {

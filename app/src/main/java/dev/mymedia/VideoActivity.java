@@ -166,10 +166,9 @@ public final class VideoActivity extends Activity {
         super.onActivityResult(req, result, data);
         if (req == 8 && result == RESULT_OK && data != null && data.getData() != null) {
             Uri uri = data.getData();
-            try {
-                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            } catch (SecurityException ignored) {
-            }
+            Intent hold = new Intent(this, VideoService.class).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            hold.setClipData(ClipData.newRawUri("Subtitle", uri));
+            startService(hold);
             if (service != null)
                 service.chooseSubtitle(uri);
             else

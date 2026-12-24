@@ -434,7 +434,7 @@ final class MediaHub {
         EditText url = a.input("HTTPS feed or private Patreon RSS link"),
                  login = a.input("Feed username (optional)"), pass = password("Feed password (optional)");
         if (!existing.isEmpty()) {
-            url.setText(lib.value("SELECT url FROM feeds WHERE id=?", existing));
+            url.setText(Secrets.open(existing + ":url", lib.value("SELECT url FROM feeds WHERE id=?", existing)));
             url.setEnabled(false);
             login.setText(Secrets.open(existing + ":login", lib.value("SELECT login FROM feeds WHERE id=?", existing)));
         }

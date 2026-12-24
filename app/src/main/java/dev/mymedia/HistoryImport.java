@@ -16,18 +16,20 @@ final class HistoryImport {
             for (int event = xml.next(); event != XmlPullParser.END_DOCUMENT; event = xml.next())
                 if (event == XmlPullParser.START_TAG && "outline".equals(xml.getName())) {
                     String value = xml.getAttributeValue(null, "xmlUrl");
-                    if (value != null && value.startsWith("https://"))
-                        urls.add(value);
+                    if (value != null && Podcasts.validUrl(value))
+                        urls.add(Podcasts.https(value).toExternalForm());
                 }
             if (urls.isEmpty())
                 throw new IOException("No HTTPS podcast feeds found.");
             pod.db.beginTransaction();
             try {
-                for (String url : urls)
-                    if (pod.lib.value("SELECT id FROM feeds WHERE url=?", url).isEmpty())
+                for (String url : urls) {
+                    String id = Podcasts.hash(url);
+                    if (pod.lib.value("SELECT id FROM feeds WHERE id=?", id).isEmpty())
                         pod.subscribe(url, "", "", false);
                     else
-                        pod.db.execSQL("UPDATE feeds SET subscribed=1 WHERE url=? AND subscribed=0", new Object[]{url});
+                        pod.db.execSQL("UPDATE feeds SET subscribed=1 WHERE id=? AND subscribed=0", new Object[]{id});
+                }
                 pod.db.setTransactionSuccessful();
             } finally {
                 pod.db.endTransaction();
@@ -56,13 +58,15 @@ final class HistoryImport {
                              "SELECT id,title,download_url,username,password FROM Feeds", null)) {
                         while (c.moveToNext()) {
                             String url = c.getString(2);
-                            if (url == null || !url.startsWith("https://"))
+                            if (url == null || !Podcasts.validUrl(url))
                                 continue;
+                            url = Podcasts.https(url).toExternalForm();
                             String id = Podcasts.hash(url);
                             feeds.put(c.getLong(0), id);
                             pod.db.execSQL(
                                 "INSERT OR IGNORE INTO feeds(id,url,title,login,password) VALUES(?,?,?,?,?)",
-                                new Object[] {id, url, text(c, 1), Secrets.seal(id + ":login", text(c, 3)), Secrets.seal(id + ":password", text(c, 4))});
+                                new Object[] {id, Secrets.seal(id + ":url", url), text(c, 1),
+                                    Secrets.seal(id + ":login", text(c, 3)), Secrets.seal(id + ":password", text(c, 4))});
                         }
                     }
                     List<String> columns;
@@ -87,13 +91,14 @@ final class HistoryImport {
                             String feed = feeds.get(c.getLong(0)), url = text(c, 5);
                             String key = Podcasts.episodeId(feed == null ? "legacy-" + c.getLong(0) : feed,
                                 text(c, 1), url.isEmpty() ? "item-" + c.getLong(9) : url);
-                            if (feed != null && url.startsWith("https://")) {
+                            if (feed != null && Podcasts.validUrl(url)) {
                                 int rank = seen.merge(feed, 1, Integer::sum);
                                 int played = c.getInt(4) > 0 ? 1 : 0;
                                 pod.db.execSQL("INSERT OR IGNORE INTO "
-                                               + "episodes(id,feed,title,url,published,inbox,played,position)"
-                                               + " VALUES(?,?,?,?,?,?,?,?)",
-                                    new Object[] {key, feed, text(c, 2), url, c.getLong(3),
+                                               + "episodes(id,feed,title,url,urlHash,published,inbox,played,position)"
+                                               + " VALUES(?,?,?,?,?,?,?,?,?)",
+                                    new Object[] {key, feed, text(c, 2), Secrets.seal(key + ":url", url),
+                                        Podcasts.hash(url), c.getLong(3),
                                         rank <= 3 && played == 0 ? 1 : 0, played, c.getLong(6)});
                                 // A user may already have imported the subscription through OPML.
                                 long seconds = c.getLong(12) / 1000;
@@ -105,7 +110,7 @@ final class HistoryImport {
                                         + "position=CASE WHEN played=0 AND position=0 THEN ? ELSE position "
                                           + "END WHERE id=?",
                                     new Object[] {played, played, seconds, seconds, text(c, 10),
-                                        EpisodeNotes.webUrl("", text(c, 11)), c.getLong(6), key});
+                                        Secrets.seal(key + ":website", EpisodeNotes.webUrl("", text(c, 11))), c.getLong(6), key});
                                 episodes++;
                             }
                             long time = c.getLong(7), stamp = c.getLong(8);

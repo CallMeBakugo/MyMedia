@@ -149,16 +149,15 @@ final class GPodder {
             pod.db.beginTransaction();
             try {
                 Set<String> local = new HashSet<>(), archived = new HashSet<>(), previous = new HashSet<>();
-                try (Cursor c = pod.db.rawQuery("SELECT url,subscribed FROM feeds", null)) {
+                try (Cursor c = pod.db.rawQuery("SELECT f.id,f.url,f.subscribed,g.active FROM feeds f "
+                        + "LEFT JOIN gp_sub g ON g.feed=f.id", null)) {
                     while (c.moveToNext()) {
-                        if (c.getInt(1) == 1)
-                            local.add(c.getString(0));
-                        if (c.getInt(1) == Podcasts.ARCHIVED)
-                            archived.add(c.getString(0));
+                        String url = Secrets.open(c.getString(0) + ":url", c.getString(1));
+                        if (!Podcasts.validUrl(url)) continue;
+                        if (c.getInt(2) == 1) local.add(url);
+                        if (c.getInt(2) == Podcasts.ARCHIVED) archived.add(url);
+                        if (c.getInt(3) == 1) previous.add(url);
                     }
-                }
-                try (Cursor c = pod.db.rawQuery("SELECT url FROM gp_sub WHERE active=1", null)) {
-                    while (c.moveToNext()) previous.add(c.getString(0));
                 }
                 Set<String> all = new HashSet<>(remote);
                 all.addAll(removed);
@@ -172,17 +171,17 @@ final class GPodder {
                         wanted = false;
                     if (wanted != there)
                         (wanted ? add : remove).add(url);
+                    String id = Podcasts.hash(url);
                     if (wanted != here) {
-                        String id = Podcasts.hash(url);
                         if (wanted) {
                             pod.db.execSQL("INSERT OR IGNORE INTO feeds(id,url,title) VALUES(?,?,?)",
-                                new Object[] {id, url, new URL(url).getHost()});
+                                new Object[] {id, Secrets.seal(id + ":url", url), new URL(url).getHost()});
                             pod.db.execSQL("UPDATE feeds SET subscribed=1 WHERE id=?", new Object[] {id});
                             fresh.add(id);
                         } else
                             pod.unsubscribe(id);
                     }
-                    common.put(url, wanted);
+                    common.put(id, wanted);
                 }
                 pod.db.setTransactionSuccessful();
             } finally {
@@ -230,13 +229,15 @@ final class GPodder {
                      total = x.optLong("total", -1);
                 if (time <= 0 || pos < 0 || pos > Integer.MAX_VALUE)
                     continue;
-                String feed = Podcasts.hash(x.optString("podcast")), url = x.optString("episode");
+                String podcast = x.optString("podcast"), url = x.optString("episode");
+                if (!Podcasts.validUrl(podcast) || (!url.isEmpty() && !Podcasts.validUrl(url))) continue;
+                String feed = Podcasts.hash(podcast);
                 String guid = x.isNull("guid") ? "" : x.optString("guid");
                 String id = Podcasts.episodeId(feed, guid, url);
                 try (Cursor c =
-                         pod.db.rawQuery("SELECT id,syncStamp FROM episodes WHERE feed=? AND (id=? OR url=?) "
+                         pod.db.rawQuery("SELECT id,syncStamp FROM episodes WHERE feed=? AND (id=? OR urlHash=?) "
                                  + "ORDER BY (id=?) DESC LIMIT 1",
-                             new String[] {feed, id, url, id})) {
+                             new String[] {feed, id, Podcasts.hash(url), id})) {
                     if (!c.moveToFirst() || c.getLong(1) >= time)
                         continue;
                     id = c.getString(0);
@@ -259,34 +260,42 @@ final class GPodder {
             pod.db.endTransaction();
         }
     }
+    JSONArray pending(List<Object[]> sent) throws JSONException {
+        JSONArray batch = new JSONArray();
+        try (Cursor c = pod.db.rawQuery("SELECT e.id,f.url,e.url,e.guid,e.position,e.played,e.total,e.syncStamp,f.id "
+                + "FROM episodes e JOIN feeds f ON f.id=e.feed WHERE f.subscribed=1 AND (syncDirty=1 OR "
+                + "(syncStamp=0 AND (played=1 OR position>=1000))) ORDER BY e.id", null)) {
+            // Limit valid actions, so invalid legacy rows cannot starve the rest of the batch.
+            while (batch.length() < 100 && c.moveToNext()) {
+                String id = c.getString(0);
+                String feed = Secrets.open(c.getString(8) + ":url", c.getString(1));
+                String url = Secrets.open(id + ":url", c.getString(2));
+                if (!Podcasts.validUrl(feed) || !Podcasts.validUrl(url)) continue;
+                String guid = Secrets.open(id + ":guid", c.getString(3));
+                long total = c.getLong(6), pos = c.getLong(4) / 1000, old = c.getLong(7);
+                if (c.getInt(5) != 0)
+                    pos = total = Math.max(total, 1);
+                long ts = old > 0 ? old : Instant.now().getEpochSecond();
+                JSONObject x = new JSONObject()
+                                   .put("podcast", feed)
+                                   .put("episode", url)
+                                   .put("action", "play")
+                                   .put("timestamp", Instant.ofEpochSecond(ts).toString())
+                                   .put("started", 0)
+                                   .put("position", pos)
+                                   .put("total", total > 0 ? total : -1);
+                if (!guid.isEmpty() && !guid.matches("(?is).*://[^/?#]*@.*"))
+                    x.put("guid", guid);
+                batch.put(x);
+                sent.add(new Object[] {ts, c.getString(0), old, c.getLong(4), c.getInt(5)});
+            }
+        }
+        return batch;
+    }
     private void send() throws Exception {
         while (true) {
-            JSONArray batch = new JSONArray();
             List<Object[]> sent = new ArrayList<>();
-            try (Cursor c =
-                     pod.db.rawQuery("SELECT e.id,f.url,e.url,e.guid,e.position,e.played,e.total,e.syncStamp "
-                             + "FROM episodes e JOIN feeds f ON f.id=e.feed WHERE syncDirty=1 OR "
-                             + "(syncStamp=0 AND (played=1 OR position>=1000)) ORDER BY e.id LIMIT 100",
-                         null)) {
-                while (c.moveToNext()) {
-                    long total = c.getLong(6), pos = c.getLong(4) / 1000, old = c.getLong(7);
-                    if (c.getInt(5) != 0)
-                        pos = total = Math.max(total, 1);
-                    long ts = old > 0 ? old : Instant.now().getEpochSecond();
-                    JSONObject x = new JSONObject()
-                                       .put("podcast", c.getString(1))
-                                       .put("episode", c.getString(2))
-                                       .put("action", "play")
-                                       .put("timestamp", Instant.ofEpochSecond(ts).toString())
-                                       .put("started", 0)
-                                       .put("position", pos)
-                                       .put("total", total > 0 ? total : -1);
-                    if (!c.getString(3).isEmpty())
-                        x.put("guid", c.getString(3));
-                    batch.put(x);
-                    sent.add(new Object[] {ts, c.getString(0), old, c.getLong(4), c.getInt(5)});
-                }
-            }
+            JSONArray batch = pending(sent);
             if (sent.isEmpty())
                 return;
             request("episode_action/create", batch).getLong("timestamp");
