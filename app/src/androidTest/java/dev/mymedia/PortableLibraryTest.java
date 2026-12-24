@@ -485,11 +485,45 @@ public class PortableLibraryTest {
             assertEquals(base + "followed", pending.getJSONObject(0).getString("podcast"));
             assertEquals(base + "followed/episode?token=demo", pending.getJSONObject(0).getString("episode"));
         }
-        Uri backup = Uri.fromFile(new File(testDir, "legacy.mmbackup"));
+        File destination = new File(testDir, "existing.mmbackup");
+        byte[] original = {1, 2, 3};
+        java.nio.file.Files.write(destination.toPath(), original);
+        for (String table : new String[] {"feeds", "episodes"}) {
+            try {
+                PortableBackup.write(lib, Uri.fromFile(destination), "demo backup".toCharArray());
+                fail("Exported an unsafe URL from " + table);
+            } catch (PortableBackup.InvalidPodcastUrl expected) {
+                assertArrayEquals(original, java.nio.file.Files.readAllBytes(destination.toPath()));
+            }
+            // Remove the bad feed so the second attempt reaches the bad enclosure.
+            if (table.equals("feeds"))
+                pod.db.delete("feeds", "id=?", new String[] {Podcasts.hash(base + "badFeed")});
+        }
+    }
+
+    @Test
+    public void unsafeLegacyBackupStillRollsBack() throws Exception {
+        File file = new File(testDir, "legacy.mmbackup");
+        Uri backup = Uri.fromFile(file);
         char[] pass = "demo backup".toCharArray();
-        PortableBackup.write(lib, backup, pass);
-        pod.db.delete("feeds", null, null);
-        pod.db.delete("episodes", null, null);
+        String good = "https://example.invalid/feed", bad = "https://user:secret@example.invalid/feed";
+        org.json.JSONArray feeds = new org.json.JSONArray();
+        for (String url : new String[] {good, bad})
+            feeds.put(new org.json.JSONArray(Arrays.asList(Podcasts.hash(url), url, "Show", 0, 0, "", "", 1)));
+        org.json.JSONObject data = new org.json.JSONObject().put("feeds", feeds);
+        byte[] salt = new byte[16], nonce = new byte[12];
+        java.security.SecureRandom random = new java.security.SecureRandom();
+        random.nextBytes(salt);
+        random.nextBytes(nonce);
+        try (OutputStream out = new FileOutputStream(file)) {
+            out.write(PortableBackup.MAGIC);
+            out.write(salt);
+            out.write(nonce);
+            try (OutputStream payload = new java.util.zip.GZIPOutputStream(new javax.crypto.CipherOutputStream(
+                     out, PortableBackup.cipher(pass, salt, nonce, javax.crypto.Cipher.ENCRYPT_MODE)))) {
+                payload.write(data.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        }
         try {
             PortableBackup.restore(lib, backup, pass);
             fail("Restored credentials in a URL");

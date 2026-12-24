@@ -844,6 +844,8 @@ final class MediaHub {
                         PodcastJobs.schedule(lib);
                     }
                     return writing ? "Encrypted backup saved." : "Backup restored.";
+                } catch (PortableBackup.InvalidPodcastUrl invalid) {
+                    return "Backup stopped. A saved podcast or episode needs an HTTPS URL without embedded credentials.";
                 } finally {
                     Arrays.fill(secret, '\0');
                 }

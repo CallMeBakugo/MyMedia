@@ -54,12 +54,27 @@ final class PortableBackup {
         }
         return result;
     }
+    static final class InvalidPodcastUrl extends IOException {}
     static void write(Library lib, Uri uri, char[] pass) throws Exception {
+        // A migrated library can contain URLs that restore rejects. Validate the same
+        // snapshot we serialize before opening the destination for truncation.
+        File staged = File.createTempFile("backup", ".encrypted", lib.context.getCacheDir());
+        try {
+            writeEncrypted(lib, staged, pass);
+            try (OutputStream out = lib.context.getContentResolver().openOutputStream(uri, "wt")) {
+                if (out == null) throw new IOException("Backup destination unavailable.");
+                java.nio.file.Files.copy(staged.toPath(), out);
+            }
+        } finally {
+            staged.delete();
+        }
+    }
+    private static void writeEncrypted(Library lib, File staged, char[] pass) throws Exception {
         byte[] salt = new byte[16], nonce = new byte[12];
         SecureRandom rand = new SecureRandom();
         rand.nextBytes(salt);
         rand.nextBytes(nonce);
-        try (OutputStream out = lib.context.getContentResolver().openOutputStream(uri, "wt")) {
+        try (OutputStream out = new FileOutputStream(staged)) {
             out.write(MAGIC);
             out.write(salt);
             out.write(nonce);
@@ -85,9 +100,13 @@ final class PortableBackup {
                                         w.nullValue();
                                     else if (c.getType(i) == Cursor.FIELD_TYPE_INTEGER)
                                         w.value(c.getLong(i));
-                                    else if ((t == 0 || t == 1) && SEALED.contains(c.getColumnName(i)))
-                                        w.value(Secrets.open(c.getString(0) + ":" + c.getColumnName(i), c.getString(i)));
-                                    else
+                                    else if ((t == 0 || t == 1) && SEALED.contains(c.getColumnName(i))) {
+                                        String column = c.getColumnName(i);
+                                        String value = Secrets.open(c.getString(0) + ":" + column, c.getString(i));
+                                        if (column.equals("url") && !Podcasts.validUrl(value))
+                                            throw new InvalidPodcastUrl();
+                                        w.value(value);
+                                    } else
                                         w.value(c.getString(i));
                                 }
                                 w.endArray();
