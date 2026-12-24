@@ -94,10 +94,10 @@ final class EpisodeNotes {
         }
     }
     static void show(MainActivity a, String id) {
-        try (Cursor c = a.hub.pod.db.rawQuery("SELECT e.title,f.title,e.notes,e.website,f.url FROM episodes e "
+        try (Cursor c = a.hub.pod.db.rawQuery("SELECT e.title,f.title,e.notes,e.website,f.url,f.id FROM episodes e "
             + "JOIN feeds f ON f.id=e.feed WHERE e.id=?", new String[]{id})) {
             if (!c.moveToFirst()) return;
-            String website = webUrl("", c.getString(3));
+            String website = webUrl("", Secrets.open(id + ":website", c.getString(3)));
             LinearLayout panel = a.col();
             a.pad(panel, 22, 12);
             panel.addView(a.label(c.getString(1), 14, a.MINT, false));
@@ -105,7 +105,8 @@ final class EpisodeNotes {
             a.gap(panel, 12);
             TextView body = a.label("", 16, a.INK, false);
             body.setLinkTextColor(a.MINT);
-            body.setText(format(a, c.getString(2), website.isEmpty() ? c.getString(4) : website));
+            body.setText(format(a, c.getString(2), website.isEmpty()
+                ? Secrets.open(c.getString(5) + ":url", c.getString(4)) : website));
             if (body.getText().toString().trim().isEmpty()) body.setText("No show notes saved for this episode.");
             body.setMovementMethod(LinkMovementMethod.getInstance());
             panel.addView(body);

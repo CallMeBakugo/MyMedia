@@ -493,8 +493,9 @@ final class BookScreen {
         try {
             if ((data.getFlags() & grant) != grant)
                 throw new SecurityException();
-            a.getContentResolver().takePersistableUriPermission(data.getData(), grant);
-            a.lib.prefs.edit().putString("bookTree", data.getData().toString()).apply();
+            PhoneFolders.persist(a, data.getData(), grant,
+                a.lib.prefs.edit().putString("bookTree", data.getData().toString()));
+            PhoneFolders.releaseUnused(a);
             if (!id.isEmpty() && library().book(id) != null)
                 saveBook(id);
             else
@@ -518,7 +519,7 @@ final class BookScreen {
                 (d, w) -> {
                     leavePlayback(book.id());
                     BookLibrary b = library();
-                    run("Removing local audio…", () -> BookJobs.remove(b, book.id()), () -> {});
+                    run("Removing local audio…", () -> BookJobs.remove(b, book.id()), () -> PhoneFolders.releaseUnused(a));
                 })
             .show();
     }

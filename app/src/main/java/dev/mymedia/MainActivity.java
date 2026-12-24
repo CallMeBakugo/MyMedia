@@ -152,6 +152,7 @@ public final class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         started = true;
+        PhoneFolders.releaseUnused(this);
         IntentFilter changesFilter = new IntentFilter("dev.mymedia.CHANGED");
         changesFilter.addAction(PodcastJobs.PROGRESS);
         androidx.core.content.ContextCompat.registerReceiver(
@@ -285,26 +286,18 @@ public final class MainActivity extends Activity {
                     Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
                 if ((data.getFlags() & grant) != grant)
                     throw new SecurityException("A writable folder is required.");
-                getContentResolver().takePersistableUriPermission(uri, grant);
-                if (req == 13) {
-                    lib.prefs.edit().putString("videoTree", uri.toString()).apply();
-                    screen();
-                    finishFolderRequest(request, uri.toString());
-                    return;
-                }
-                lib.prefs.edit().putString("tree", uri.toString()).putBoolean("introduced", true).apply();
+                SharedPreferences.Editor folder = lib.prefs.edit().putString(req == 13 ? "videoTree" : "tree", uri.toString());
+                if (req == 11) folder.putBoolean("introduced", true);
+                PhoneFolders.persist(this, uri, grant, folder);
+                PhoneFolders.releaseUnused(this);
                 screen();
                 finishFolderRequest(request, uri.toString());
-                toast("Download folder saved.");
+                if (req == 11) toast("Download folder saved.");
             } catch (Exception e) {
                 finishFolderRequest(request, null);
                 toast("Folder access was unavailable. Choose a writable folder.");
             }
         } else if (req == 12) {
-            try {
-                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            } catch (Exception ignored) {
-            }
             openVideo(uri);
         }
     }
@@ -346,12 +339,6 @@ public final class MainActivity extends Activity {
         }
         requestedFile = uri;
         requestedMime = intent.getType();
-        if ((intent.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
-            try {
-                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            } catch (SecurityException ignored) {
-            }
-        }
         openRequestedFile();
     }
     @Override
@@ -1161,6 +1148,7 @@ public final class MainActivity extends Activity {
                     for (int i = 0; i < caps.length(); i++)
                         VideoCaptions.file(lib, t.id, caps.optJSONObject(i)).delete();
                     lib.getWritableDatabase().delete("copies", "id=?", new String[] {t.id});
+                    PhoneFolders.releaseUnused(lib);
                     lib.changed();
                 } catch (Exception e) {
                     runOnUiThread(() -> toast(Downloads.message(e)));

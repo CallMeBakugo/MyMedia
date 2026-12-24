@@ -47,6 +47,18 @@ final class Jellyfin {
             .putString("scope", scope)
             .commit();
     }
+    static synchronized String deviceId(Library lib, String base) {
+        URI uri = URI.create(base).normalize();
+        int port = uri.getPort();
+        String key = "device:" + Podcasts.hash(uri.getHost().toLowerCase(Locale.ROOT)
+            + (port == -1 || port == 443 ? "" : ":" + port) + uri.getRawPath().replaceAll("/+$", ""));
+        String device = lib.prefs.getString(key, null);
+        if (device == null) {
+            device = UUID.randomUUID().toString();
+            lib.prefs.edit().remove("device").putString(key, device).commit();
+        }
+        return device;
+    }
     HttpURLConnection connection(String path) throws IOException {
         if (lib.offline())
             throw new IOException("Offline mode is on.");
@@ -56,11 +68,7 @@ final class Jellyfin {
         c.setConnectTimeout(9000);
         c.setReadTimeout(18000);
         c.setInstanceFollowRedirects(false);
-        String device = lib.prefs.getString("device", null);
-        if (device == null) {
-            device = UUID.randomUUID().toString();
-            lib.prefs.edit().putString("device", device).commit();
-        }
+        String device = deviceId(lib, base);
         String auth = "MediaBrowser Client=\"MyMedia\", Device=\"Android\", DeviceId=\"" + device
             + "\", Version=\"" + BuildConfig.VERSION_NAME + "\"";
         if (!token.isEmpty())
