@@ -109,6 +109,21 @@ final class Podcasts {
             new Object[] {Secrets.seal(id + ":login", login), Secrets.seal(id + ":password", password), automatic ? 1 : 0, id});
         return id;
     }
+    void editAccess(String id, String login, String password, boolean clear, boolean automatic) {
+        db.beginTransaction();
+        try {
+            // A blank edit may retain a password only for the same feed and username.
+            String oldLogin = Secrets.open(id + ":login", lib.value("SELECT login FROM feeds WHERE id=?", id));
+            boolean keep = !clear && password.isEmpty() && login.equals(oldLogin);
+            db.execSQL("UPDATE feeds SET login=?,password=CASE WHEN ?=1 THEN password ELSE ? END,"
+                    + "automatic=? WHERE id=?",
+                new Object[] {Secrets.seal(id + ":login", login), keep ? 1 : 0,
+                    Secrets.seal(id + ":password", clear ? "" : password), automatic ? 1 : 0, id});
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
     void clearInbox() {
         db.execSQL("UPDATE episodes SET inbox=0 WHERE inbox=1");
     }

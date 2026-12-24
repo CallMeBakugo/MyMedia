@@ -65,7 +65,7 @@ final class SettingsScreen {
                         failed++;
                 s.addView(a.label(a.saved.size() + " downloaded · " + (a.jobs.size() - failed) + " queued · "
                         + failed + " failed",
-                    13, MainActivity.MUTED, false));
+                    13, failed > 0 ? MainActivity.AMBER : MainActivity.MUTED, false));
             }
             case "Podcasts" -> {
                 a.setting(s, "Subscriptions", "Shows", "Manage subscriptions and automatic downloads",

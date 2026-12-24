@@ -1,0 +1,6 @@
+<resources>
+    <string name="clear_feed_password">Clear saved password</string>
+    <string name="keep_feed_password">Blank keeps password for this username</string>
+    <string name="opening_library">Protecting podcast links…\nLarge libraries may take a few minutes.</string>
+    <string name="library_unavailable">Could not open your library. Check available storage and reopen MyMedia.</string>
+</resources>

@@ -15,8 +15,10 @@ final class ShelfApi {
     ShelfApi(Library lib) {
         this.lib = lib;
         account = lib.context.getSharedPreferences("audiobookshelf", 0);
-        base = account.getString("server", "");
-        scope = account.getString("scope", "");
+        // Read the endpoint and identity from the same account snapshot during sign-in.
+        var session = account.getAll();
+        base = session.get("server") instanceof String server ? server : "";
+        scope = session.get("scope") instanceof String id ? id : "";
     }
     static String baseUrl(String raw) throws IOException {
         URL url;
@@ -86,7 +88,8 @@ final class ShelfApi {
     void active() throws IOException {
         if (lib.offline() || Thread.currentThread().isInterrupted())
             throw new InterruptedIOException("Offline.");
-        if (scope.isEmpty() || !scope.equals(account.getString("scope", "")))
+        if (scope.isEmpty() || base.isEmpty() || !scope.equals(account.getString("scope", ""))
+            || !base.equals(account.getString("server", "")))
             throw new IOException("Sign in to this Audiobookshelf account.");
     }
     private String token() throws IOException {

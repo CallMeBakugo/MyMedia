@@ -433,6 +433,7 @@ final class MediaHub {
         a.pad(form, 18, 8);
         EditText url = a.input("HTTPS feed or private Patreon RSS link"),
                  login = a.input("Feed username (optional)"), pass = password("Feed password (optional)");
+        CheckBox clear = new CheckBox(a);
         if (!existing.isEmpty()) {
             url.setText(Secrets.open(existing + ":url", lib.value("SELECT url FROM feeds WHERE id=?", existing)));
             url.setEnabled(false);
@@ -441,6 +442,12 @@ final class MediaHub {
         form.addView(url);
         form.addView(login);
         form.addView(pass);
+        if (!existing.isEmpty() && "1".equals(lib.value("SELECT password<>'' FROM feeds WHERE id=?", existing))) {
+            pass.setHint(R.string.keep_feed_password);
+            clear.setText(R.string.clear_feed_password);
+            clear.setOnCheckedChangeListener((button, checked) -> pass.setEnabled(!checked));
+            form.addView(clear);
+        }
         CheckBox auto = new CheckBox(a);
         auto.setText("Auto-download new episodes on unmetered networks");
         auto.setChecked("1".equals(lib.value("SELECT automatic FROM feeds WHERE id=?", existing)));
@@ -455,9 +462,13 @@ final class MediaHub {
                 (d, w) -> {
                     String address = url.getText().toString().trim(), user = login.getText().toString(),
                            pw = pass.getText().toString();
-                    boolean automatic = auto.isChecked();
+                    boolean automatic = auto.isChecked(), removePassword = clear.isChecked();
                     task(() -> {
-                        String id = pod.subscribe(address, user, pw, automatic);
+                        String id = existing;
+                        if (id.isEmpty())
+                            id = pod.subscribe(address, user, pw, automatic);
+                        else
+                            pod.editAccess(id, user, pw, removePassword, automatic);
                         try {
                             pod.refresh(id);
                         } catch (Exception e) {
@@ -482,9 +493,9 @@ final class MediaHub {
         new AlertDialog.Builder(a)
             .setTitle("Subscription")
             .setItems(new String[] {automatic ? "Switch to inbox only" : "Auto-download new episodes",
-                          "Feed access", "Refresh now", "Archive show"},
+                          "Feed access", "Archive show"},
                 (d, w) -> {
-                    if (w == 3) {
+                    if (w == 2) {
                         new AlertDialog.Builder(a).setTitle("Archive this show?")
                             .setMessage("Move this show to Archived and stop checking for new episodes. You can still browse its episodes and restore it anytime.")
                             .setNegativeButton("Cancel", null).setPositiveButton("Archive", (dialog, which) -> {
@@ -498,10 +509,6 @@ final class MediaHub {
                     }
                     if (w == 1) {
                         credentials(feed);
-                        return;
-                    }
-                    if (w == 2) {
-                        refresh();
                         return;
                     }
                     pod.db.execSQL(

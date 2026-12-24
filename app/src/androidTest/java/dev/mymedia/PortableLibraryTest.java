@@ -99,6 +99,35 @@ public class PortableLibraryTest {
         }
     }
     @Test
+    public void audiobookRequestsRequireTheOriginalServerAndAccount() throws Exception {
+        var prefs = isolated.getSharedPreferences("audiobookshelf", 0);
+        prefs.edit().putString("server", "https://one.invalid").putString("scope", "reader").commit();
+        ShelfApi api = new ShelfApi(lib);
+        api.active();
+        prefs.edit().putString("server", "https://two.invalid").commit();
+        assertThrows(IOException.class, api::active);
+        prefs.edit().putString("server", api.base).putString("scope", "other").commit();
+        assertThrows(IOException.class, api::active);
+    }
+
+    @Test
+    public void feedEditsKeepPasswordsOnlyForTheSameLogin() throws Exception {
+        String id = pod.subscribe("https://example.invalid/private", "listener", "first", false);
+        String query = "SELECT password FROM feeds WHERE id=?";
+        String saved = lib.value(query, id);
+        pod.editAccess(id, "listener", "", false, true);
+        assertEquals(saved, lib.value(query, id));
+        assertEquals("1", lib.value("SELECT automatic FROM feeds WHERE id=?", id));
+        pod.editAccess(id, "listener", "replacement", false, false);
+        assertEquals("replacement", Secrets.open(id + ":password", lib.value(query, id)));
+        pod.editAccess(id, "other", "", false, false);
+        assertEquals("", lib.value(query, id));
+        pod.editAccess(id, "other", "new", false, false);
+        pod.editAccess(id, "other", "", true, false);
+        assertEquals("", lib.value(query, id));
+    }
+
+    @Test
     public void choosingADownloadClearsOnlyThatInboxEntry() throws Exception {
         String url = "https://example.invalid/choices";
         String feed = pod.subscribe(url, "", "", false);

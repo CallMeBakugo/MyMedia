@@ -79,12 +79,46 @@ public final class MainActivity extends Activity {
             mini();
         }
     };
+    private Bundle openingState;
+    private boolean visible;
     public void onCreate(Bundle state) {
         super.onCreate(state);
         lib = Library.get(this);
         covers = new Covers(lib);
+        if (state != null && state.containsKey("openingState"))
+            state = state.getBundle("openingState");
+        if (!lib.prefs.getBoolean("podcastUrlsProtected", false) && getDatabasePath("library.db").exists()) {
+            // Upgrading a large library performs several Keystore operations per episode.
+            // Show a first frame before opening SQLite and defer services that also open it.
+            openingState = state;
+            TextView loading = label(getString(R.string.opening_library), 18, INK, true);
+            loading.setBackgroundColor(BG);
+            loading.setGravity(Gravity.CENTER);
+            setContentView(loading);
+            io.execute(() -> {
+                try {
+                    lib.getWritableDatabase();
+                } catch (RuntimeException failed) {
+                    runOnUiThread(() -> {
+                        if (!isDestroyed()) loading.setText(R.string.library_unavailable);
+                    });
+                    return;
+                }
+                runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing()) return;
+                    initialize(openingState);
+                    openingState = null;
+                    if (visible) startLibrary();
+                });
+            });
+            return;
+        }
+        initialize(state);
+    }
+    private void initialize(Bundle state) {
         travel = new TravelLibrary(this);
         hub = new MediaHub(this);
+        lib.prefs.edit().putBoolean("podcastUrlsProtected", true).apply();
         books = new BookScreen(this);
         preferences = new SettingsScreen(this);
         if (state != null) {
@@ -128,6 +162,10 @@ public final class MainActivity extends Activity {
     }
     protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
+        if (hub == null) {
+            b.putBundle("openingState", openingState);
+            return;
+        }
         b.putString("settingsSection", preferences.section);
         b.putString("folderRequest", pendingFolder);
         b.putString("pendingBook", books.pending);
@@ -151,6 +189,10 @@ public final class MainActivity extends Activity {
     }
     protected void onStart() {
         super.onStart();
+        visible = true;
+        if (hub != null) startLibrary();
+    }
+    private void startLibrary() {
         started = true;
         PhoneFolders.releaseUnused(this);
         IntentFilter changesFilter = new IntentFilter("dev.mymedia.CHANGED");
@@ -166,6 +208,11 @@ public final class MainActivity extends Activity {
         WatchSync.schedule(lib);
     }
     protected void onStop() {
+        visible = false;
+        if (!started) {
+            super.onStop();
+            return;
+        }
         started = false;
         observeVideo(null);
         unregisterReceiver(changes);
@@ -345,7 +392,8 @@ public final class MainActivity extends Activity {
     protected void onNewIntent(Intent incoming) {
         super.onNewIntent(incoming);
         setIntent(incoming);
-        receiveFile(incoming);
+        if (hub == null) openingState = null;
+        else receiveFile(incoming);
     }
     void openRequestedFile() {
         if (requestedFile == null || music == null || openingFile)
