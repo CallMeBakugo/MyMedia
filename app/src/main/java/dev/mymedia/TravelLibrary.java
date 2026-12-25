@@ -125,7 +125,7 @@ final class TravelLibrary {
                 : enabled.isEmpty() ? "Choose your Jellyfin video libraries"
                 : loading           ? "Loading videos…"
                                     : "No matching titles";
-            a.body.addView(a.label(msg, 17, MainActivity.MUTED, false));
+            a.body.addView(a.label(msg, 17, a.palette.secondary, false));
         } else
             a.showRows(true);
     }
@@ -291,10 +291,10 @@ final class TravelLibrary {
         String[] choices = labels.toArray(new String[0]);
         LinearLayout panel = a.col();
         a.pad(panel, 16, 6);
-        TextView extra = a.label("", 13, MainActivity.MUTED, false);
+        TextView extra = a.label("", 13, a.palette.secondary, false);
         panel.addView(extra);
         if (choices.length > 0)
-            panel.addView(a.label("Include external subtitles", 14, MainActivity.MINT, true));
+            panel.addView(a.label("Include external subtitles", 14, a.palette.accent, true));
         List<CheckBox> boxes = new ArrayList<>();
         for (String choice : choices) {
             CheckBox box = new CheckBox(a);

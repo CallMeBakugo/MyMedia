@@ -101,8 +101,8 @@ final class PodcastInbox extends RecyclerView {
             row.setBackground(a.selectableBackground());
             row.setFocusable(true);
             a.pad(row, 4, 10);
-            title = a.label("", 16, MainActivity.INK, true);
-            detail = a.label("", 13, MainActivity.MUTED, false);
+            title = a.label("", 16, a.palette.text, true);
+            detail = a.label("", 13, a.palette.secondary, false);
             row.addView(title);
             row.addView(detail);
         }
@@ -118,7 +118,7 @@ final class PodcastInbox extends RecyclerView {
             label.setTextSize(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_SP, 14, a.getResources().getDisplayMetrics()));
             label.setTypeface(Typeface.DEFAULT_BOLD);
-            label.setColor(MainActivity.BG);
+            label.setColor(a.palette.background);
         }
         @Override public boolean onMove(RecyclerView list, ViewHolder from, ViewHolder to) { return false; }
         @Override public float getSwipeThreshold(ViewHolder row) {
@@ -149,7 +149,7 @@ final class PodcastInbox extends RecyclerView {
                 float left = row.getLeft(), end = row.getRight();
                 canvas.save();
                 canvas.clipRect(right ? left : end + dx, row.getTop(), right ? left + dx : end, row.getBottom());
-                canvas.drawColor(right ? MainActivity.MINT : MainActivity.AMBER);
+                canvas.drawColor(right ? hub.a.palette.accent : hub.a.palette.notice);
                 label.setTextAlign(right ? Paint.Align.LEFT : Paint.Align.RIGHT);
                 float baseline = (row.getTop() + row.getBottom() - label.ascent() - label.descent()) / 2f;
                 canvas.drawText(right ? "Download" : "Dismiss", right ? left + padding : end - padding, baseline, label);

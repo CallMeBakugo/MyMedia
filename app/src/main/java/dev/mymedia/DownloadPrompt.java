@@ -54,7 +54,7 @@ final class DownloadPrompt {
 
     static void show(MainActivity a, String title, LinearLayout panel, Estimate estimate,
         BiConsumer<Size, TextView> loaded, Runnable accept) {
-        TextView message = a.label("Checking file size…", 16, MainActivity.INK, true);
+        TextView message = a.label("Checking file size…", 16, a.palette.text, true);
         panel.addView(message, 0);
         ScrollView scroll = new ScrollView(a);
         scroll.addView(panel);

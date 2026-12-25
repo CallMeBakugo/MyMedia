@@ -1,0 +1,73 @@
+<resources>
+    <!-- Shared by Palette and the vector drawables. -->
+    <attr name="mediaBackground" format="color"/>
+    <attr name="mediaPanel" format="color"/>
+    <attr name="mediaCard" format="color"/>
+    <attr name="mediaText" format="color"/>
+    <attr name="mediaSecondary" format="color"/>
+    <attr name="mediaAccent" format="color"/>
+    <attr name="mediaNotice" format="color"/>
+    <attr name="mediaRecord" format="color"/>
+    <attr name="mediaIcon" format="color"/>
+    <attr name="mediaMark" format="color"/>
+
+    <style name="MediaDark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorBackground">?attr/mediaBackground</item>
+        <item name="android:colorBackgroundFloating">?attr/mediaPanel</item>
+        <item name="android:windowBackground">?attr/mediaBackground</item>
+        <item name="android:colorForeground">?attr/mediaText</item>
+        <item name="android:textColorPrimary">?attr/mediaText</item>
+        <item name="android:textColorSecondary">?attr/mediaSecondary</item>
+        <item name="android:textColorHint">?attr/mediaSecondary</item>
+        <item name="android:colorAccent">?attr/mediaAccent</item>
+        <item name="android:colorButtonNormal">?attr/mediaCard</item>
+        <item name="android:colorControlNormal">?attr/mediaSecondary</item>
+        <item name="android:colorControlActivated">?attr/mediaAccent</item>
+        <item name="mediaIcon">?attr/mediaText</item>
+        <item name="mediaMark">?attr/mediaAccent</item>
+    </style>
+
+    <style name="Hackerman" parent="MediaDark">
+        <item name="mediaBackground">#0B0C16</item>
+        <item name="mediaPanel">#151828</item>
+        <item name="mediaCard">#1f253a</item>
+        <item name="mediaText">#ddf7ff</item>
+        <item name="mediaSecondary">#b5c5db</item>
+        <item name="mediaAccent">#82FB9C</item>
+        <item name="mediaNotice">#50f7d4</item>
+        <item name="mediaRecord">#06060c</item>
+        <!-- Hackerman's red is intentionally green. -->
+        <item name="android:colorError">#50f872</item>
+    </style>
+
+    <!-- The system launcher loads its artwork outside the activity theme. -->
+    <color name="green_accent">#ADE4C5</color>
+    <color name="green_notice">#F3BD84</color>
+    <color name="green_launcher_start">#244B45</color>
+    <color name="green_launcher_end">#102322</color>
+    <style name="Green" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="mediaBackground">#101817</item>
+        <item name="mediaPanel">#1a2725</item>
+        <item name="mediaCard">#263632</item>
+        <item name="mediaText">#f0f5ee</item>
+        <item name="mediaSecondary">#a8bbb3</item>
+        <item name="mediaAccent">@color/green_accent</item>
+        <item name="mediaNotice">@color/green_notice</item>
+        <item name="mediaRecord">#132221</item>
+        <item name="mediaIcon">#FFFFFF</item>
+        <item name="mediaMark">@color/green_accent</item>
+    </style>
+
+    <style name="Catppuccin" parent="MediaDark">
+        <item name="mediaBackground">#1e1e2e</item>
+        <item name="mediaPanel">#313244</item>
+        <item name="mediaCard">#45475a</item>
+        <item name="mediaText">#cdd6f4</item>
+        <item name="mediaSecondary">#bac2de</item>
+        <item name="mediaAccent">#89b4fa</item>
+        <item name="mediaNotice">#f9e2af</item>
+        <item name="mediaRecord">#101019</item>
+        <item name="mediaMark">#cba6f7</item>
+        <item name="android:colorError">#f38ba8</item>
+    </style>
+</resources>

@@ -28,19 +28,19 @@ final class BookScreen {
             a.stretch(a.body, empty);
             ImageView icon = new ImageView(a);
             icon.setImageResource(R.drawable.nav_books);
-            icon.setColorFilter(MainActivity.MINT);
+            icon.setColorFilter(a.palette.accent);
             empty.addView(icon, a.dp(54), a.dp(54));
             a.gap(empty, 10);
-            empty.addView(a.label("Your audiobook library", 21, MainActivity.INK, true));
+            empty.addView(a.label("Your audiobook library", 21, a.palette.text, true));
             TextView explain =
                 a.label("Connect Audiobookshelf to stream books, save copies and sync your place.", 15,
-                    MainActivity.MUTED, false);
+                    a.palette.secondary, false);
             explain.setGravity(Gravity.CENTER);
             empty.addView(explain);
             a.gap(empty, 14);
             empty.addView(a.action("Connect Audiobookshelf", "Connect Audiobookshelf", this::login, true));
             if (!status.isEmpty())
-                empty.addView(a.label(status, 14, MainActivity.AMBER, false));
+                empty.addView(a.label(status, 14, a.palette.notice, false));
             return;
         }
         if (!opened) {
@@ -49,7 +49,7 @@ final class BookScreen {
                 a.handler.post(this::refresh);
         }
         if (!status.isEmpty())
-            a.body.addView(a.label(status, 13, MainActivity.MUTED, false));
+            a.body.addView(a.label(status, 13, a.palette.secondary, false));
         BookLibrary.Book book = selected.isEmpty() ? null : b.book(selected);
         if (book != null) {
             detail(b, book);
@@ -88,7 +88,7 @@ final class BookScreen {
                     : filter.equals("Downloads") || a.lib.offline() ? "No downloaded audiobooks."
                     : search.isEmpty()                              ? "No audiobooks in this library."
                                                                     : "No matching audiobooks.",
-                16, MainActivity.MUTED, false));
+                16, a.palette.secondary, false));
             return;
         }
         ListView list = new ListView(a);
@@ -111,14 +111,14 @@ final class BookScreen {
                 a.gap(row, 12);
                 LinearLayout words = a.col();
                 a.weight(row, words);
-                words.addView(a.label(book.title(), 17, MainActivity.INK, true));
-                words.addView(a.label(book.author(), 14, MainActivity.MUTED, false));
+                words.addView(a.label(book.title(), 17, a.palette.text, true));
+                words.addView(a.label(book.author(), 14, a.palette.secondary, false));
                 String download = "";
                 if (jobs.containsKey(book.id()))
                     download = jobs.get(book.id()).isEmpty() ? " · Download pending" : " · Download failed";
                 else if (copies.contains(book.id()))
                     download = b.ready(book) ? " · On phone" : " · Incomplete download";
-                words.addView(a.label(summary(book) + download, 13, MainActivity.MINT, false));
+                words.addView(a.label(summary(book) + download, 13, a.palette.accent, false));
                 return row;
             }
         });
@@ -130,7 +130,7 @@ final class BookScreen {
     private void cover(LinearLayout row, BookLibrary.Book b, int size) {
         ImageView image = new ImageView(a);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        image.setBackground(a.shape(MainActivity.CARD, 8));
+        image.setBackground(a.shape(a.palette.card, 8));
         row.addView(image, a.dp(size), a.dp(size));
         Track track = new Track();
         track.id = b.id();
@@ -150,7 +150,7 @@ final class BookScreen {
             selected = "";
             a.screen();
         });
-        top.addView(a.label("Book details", 17, MainActivity.MUTED, false));
+        top.addView(a.label("Book details", 17, a.palette.secondary, false));
         ScrollView scroll = new ScrollView(a);
         a.stretch(a.body, scroll);
         LinearLayout panel = a.col();
@@ -162,9 +162,9 @@ final class BookScreen {
         a.gap(hero, 14);
         LinearLayout words = a.col();
         a.weight(hero, words);
-        words.addView(a.label(book.title(), 22, MainActivity.INK, true));
-        words.addView(a.label(book.author(), 15, MainActivity.MUTED, false));
-        words.addView(a.label(summary(book), 14, MainActivity.MINT, false));
+        words.addView(a.label(book.title(), 22, a.palette.text, true));
+        words.addView(a.label(book.author(), 15, a.palette.secondary, false));
+        words.addView(a.label(summary(book), 14, a.palette.accent, false));
         a.gap(panel, 12);
         boolean ready = b.ready(book);
         boolean hasFiles = !a.lib.value("SELECT id FROM book_files WHERE book=? LIMIT 1", book.id()).isEmpty();
@@ -189,7 +189,7 @@ final class BookScreen {
                 () -> download(book.id()), false));
         if (queued)
             panel.addView(a.label(
-                error.isEmpty() ? "Download queued or in progress" : error, 14, MainActivity.MUTED, false));
+                error.isEmpty() ? "Download queued or in progress" : error, 14, a.palette.secondary, false));
         if (hasFiles || queued)
             panel.addView(a.action(ready ? "Remove download" : "Cancel and remove local files",
                 "Remove audiobook download", () -> remove(book), false));
@@ -396,8 +396,8 @@ final class BookScreen {
             return;
         LinearLayout panel = a.col();
         a.pad(panel, 18, 12);
-        panel.addView(a.label(book.author(), 16, MainActivity.MUTED, false));
-        panel.addView(new PlaybackScrubber(a, m.player, m));
+        panel.addView(a.label(book.author(), 16, a.palette.secondary, false));
+        panel.addView(new PlaybackScrubber(a, a.palette, m.player, m));
         panel.addView(a.action("Play / pause", "Play or pause audiobook", m::toggle, true));
         new AlertDialog.Builder(a)
             .setTitle(book.title())

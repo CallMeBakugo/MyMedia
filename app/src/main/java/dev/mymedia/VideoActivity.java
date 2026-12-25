@@ -13,6 +13,7 @@ import java.util.UUID;
 
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public final class VideoActivity extends Activity {
+    private Palette palette;
     private PlayerView view;
     private ExoPlayer player;
     private VideoService service;
@@ -41,7 +42,7 @@ public final class VideoActivity extends Activity {
                 view.setPlayer(player);
                 if (timeline != null)
                     frame.removeView(timeline);
-                timeline = new PlaybackScrubber(VideoActivity.this, player);
+                timeline = new PlaybackScrubber(VideoActivity.this, palette, player);
                 frame.addView(timeline, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
                 timeline.setVisibility(view.isControllerFullyVisible() ? View.GONE : View.VISIBLE);
                 player.addListener(errors);
@@ -62,6 +63,7 @@ public final class VideoActivity extends Activity {
     };
     public void onCreate(Bundle b) {
         super.onCreate(b);
+        palette = new Palette(this, Palette.Choice.read(Library.get(this).prefs));
         requestKey = b != null ? b.getString("requestKey") : getIntent().getStringExtra("requestKey");
         if (b != null && b.getString("id") != null)
             getIntent().putExtra("id", b.getString("id"));

@@ -65,7 +65,7 @@ final class PodcastQueue {
     PodcastQueue(MainActivity a) {
         this.a = a;
         music = a.music;
-        empty = a.label("Your podcast queue is empty.", 16, a.MUTED, false);
+        empty = a.label("Your podcast queue is empty.", 16, a.palette.secondary, false);
         list = new RecyclerView(a) {
             private Row pressed;
             private float startY;
@@ -135,7 +135,7 @@ final class PodcastQueue {
             @Override public void onSelectedChanged(RecyclerView.ViewHolder item, int state) {
                 super.onSelectedChanged(item, state);
                 if (state == ItemTouchHelper.ACTION_STATE_DRAG) {
-                    item.itemView.setBackground(a.shape(a.CARD, 12));
+                    item.itemView.setBackground(a.shape(a.palette.card, 12));
                     moving = ((Row)item).track.id;
                     neighbor = null;
                     cancelled = false;
@@ -191,17 +191,17 @@ final class PodcastQueue {
             row.setBackground(a.selectableBackground());
             LinearLayout words = a.col();
             a.weight(row, words);
-            title = a.label("", 16, a.INK, true);
+            title = a.label("", 16, a.palette.text, true);
             title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.END);
             words.addView(title);
-            subtitle = a.label("", 13, a.MUTED, false);
+            subtitle = a.label("", 13, a.palette.secondary, false);
             words.addView(subtitle);
             if (embedded)
                 a.headerAction(row, R.drawable.nav_more, "Episode options", () -> a.hub.episode(track.id));
             handle = new ImageButton(a);
             handle.setImageResource(R.drawable.queue_handle);
-            handle.setColorFilter(a.MUTED);
+            handle.setColorFilter(a.palette.secondary);
             handle.setBackground(a.selectableBackground());
             row.addView(handle, a.dp(48), a.dp(48));
             // Keyboard and accessibility users can activate the handle to choose a direction.
@@ -244,7 +244,7 @@ final class PodcastQueue {
             boolean current = music.spoken && music.current() != null && t.id.equals(music.current().id);
             String detail = MediaHub.episodeSubtitle(t.artist, music.pods.durationSeconds(t.id));
             row.subtitle.setText((current ? (music.player.isPlaying() ? "Playing · " : "Current · ") : "") + detail);
-            row.subtitle.setTextColor(current ? a.MINT : a.MUTED);
+            row.subtitle.setTextColor(current ? a.palette.accent : a.palette.secondary);
             row.handle.setVisibility(rows.size() > 1 ? View.VISIBLE : View.INVISIBLE);
             row.handle.setContentDescription("Reorder " + t.title);
         }

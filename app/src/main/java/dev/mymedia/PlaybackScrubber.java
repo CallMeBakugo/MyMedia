@@ -12,6 +12,7 @@ import androidx.media3.common.Player;
 final class PlaybackScrubber extends LinearLayout {
     static final long SKIP_MS = 10000;
     private final TextView back, forward;
+    private final Palette palette;
     private final Player player;
     private final MusicService book;
     private final SeekBar bar;
@@ -20,11 +21,12 @@ final class PlaybackScrubber extends LinearLayout {
     private String held;
     private final Runnable tick = this::update;
 
-    PlaybackScrubber(Context context, Player player) {
-        this(context, player, null);
+    PlaybackScrubber(Context context, Palette palette, Player player) {
+        this(context, palette, player, null);
     }
-    PlaybackScrubber(Context context, Player player, MusicService book) {
+    PlaybackScrubber(Context context, Palette palette, Player player, MusicService book) {
         super(context);
+        this.palette = palette;
         this.book = book;
         this.player = player;
         float density = getResources().getDisplayMetrics().density;
@@ -33,7 +35,7 @@ final class PlaybackScrubber extends LinearLayout {
         setMinimumHeight(Math.round(48 * density));
         setGravity(Gravity.CENTER_VERTICAL);
         setLayoutDirection(LAYOUT_DIRECTION_LTR);
-        setBackgroundColor(0xd0101817);
+        setBackgroundColor(palette.scrubber);
         elapsed = clock(context);
         duration = clock(context);
         bar = new SeekBar(context);
@@ -79,7 +81,7 @@ final class PlaybackScrubber extends LinearLayout {
         button.setSingleLine();
         button.setTextSize(14);
         button.setGravity(Gravity.CENTER);
-        button.setTextColor(MainActivity.MINT);
+        button.setTextColor(palette.accent);
         String label = ahead ? "Forward 10 seconds" : "Back 10 seconds";
         button.setContentDescription(label);
         button.setTooltipText(label);
@@ -101,10 +103,10 @@ final class PlaybackScrubber extends LinearLayout {
         long target = Math.max(0, position + (ahead ? SKIP_MS : -SKIP_MS));
         return length > 0 ? Math.min(length, target) : target;
     }
-    private static TextView clock(Context context) {
+    private TextView clock(Context context) {
         TextView text = new TextView(context);
         text.setTextSize(12);
-        text.setTextColor(MainActivity.INK);
+        text.setTextColor(palette.text);
         text.setFontFeatureSettings("tnum");
         text.setSingleLine();
         text.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);

@@ -100,11 +100,11 @@ final class EpisodeNotes {
             String website = webUrl("", Secrets.open(id + ":website", c.getString(3)));
             LinearLayout panel = a.col();
             a.pad(panel, 22, 12);
-            panel.addView(a.label(c.getString(1), 14, a.MINT, false));
-            panel.addView(a.label(c.getString(0), 20, a.INK, true));
+            panel.addView(a.label(c.getString(1), 14, a.palette.accent, false));
+            panel.addView(a.label(c.getString(0), 20, a.palette.text, true));
             a.gap(panel, 12);
-            TextView body = a.label("", 16, a.INK, false);
-            body.setLinkTextColor(a.MINT);
+            TextView body = a.label("", 16, a.palette.text, false);
+            body.setLinkTextColor(a.palette.accent);
             body.setText(format(a, c.getString(2), website.isEmpty()
                 ? Secrets.open(c.getString(5) + ":url", c.getString(4)) : website));
             if (body.getText().toString().trim().isEmpty()) body.setText("No show notes saved for this episode.");

@@ -56,7 +56,7 @@ final class MediaHub {
             a.io.execute(pod::fillDownloadDurations);
         }
         refreshPanel = a.col();
-        refreshText = a.label("", 14, a.MINT, false);
+        refreshText = a.label("", 14, a.palette.accent, false);
         progress = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
         refreshPanel.addView(refreshText);
         refreshPanel.addView(progress);
@@ -79,7 +79,7 @@ final class MediaHub {
             a.body.addView(row);
             a.headerAction(row, R.drawable.nav_back, archived ? (feed.isEmpty() ? "Back to podcasts" : "Back to archived shows")
                 : "Back to shows", this::back);
-            TextView title = a.label(feed.isEmpty() ? "Archived" : lib.value("SELECT title FROM feeds WHERE id=?", feed), 20, a.INK, true);
+            TextView title = a.label(feed.isEmpty() ? "Archived" : lib.value("SELECT title FROM feeds WHERE id=?", feed), 20, a.palette.text, true);
             title.setMaxLines(2);
             title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             a.weight(row, title);
@@ -199,7 +199,7 @@ final class MediaHub {
                     : feeds ? "Add a feed or import your subscriptions."
                     : filter.equals("Inbox") ? "Your inbox is clear."
                                              : "No episodes here yet.",
-                16, a.MUTED, false));
+                16, a.palette.secondary, false));
         } else if (!archived && selected.isEmpty() && filter.equals("Inbox")) {
             a.stretch(a.body, new PodcastInbox(this, ids, titles, details));
         } else {
@@ -218,8 +218,8 @@ final class MediaHub {
                 public View getView(int i, View old, ViewGroup parent) {
                     LinearLayout row = a.col();
                     a.pad(row, 4, 10);
-                    row.addView(a.label(titles.get(i), 16, a.INK, true));
-                    row.addView(a.label(details.get(i), 13, a.MUTED, false));
+                    row.addView(a.label(titles.get(i), 16, a.palette.text, true));
+                    row.addView(a.label(details.get(i), 13, a.palette.secondary, false));
                     return row;
                 }
             });

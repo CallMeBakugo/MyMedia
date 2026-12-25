@@ -17,8 +17,7 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public final class MainActivity extends Activity {
-    static final int BG = 0xff101817, PANEL = 0xff1a2725, CARD = 0xff263632, INK = 0xfff0f5ee,
-                     MUTED = 0xffa8bbb3, MINT = 0xffade4c5, AMBER = 0xfff3bd84;
+    Palette palette;
     Library lib;
     TravelLibrary travel;
     BookScreen books;
@@ -84,6 +83,7 @@ public final class MainActivity extends Activity {
     public void onCreate(Bundle state) {
         super.onCreate(state);
         lib = Library.get(this);
+        applyPalette(Palette.Choice.read(lib.prefs));
         covers = new Covers(lib);
         if (state != null && state.containsKey("openingState"))
             state = state.getBundle("openingState");
@@ -91,8 +91,8 @@ public final class MainActivity extends Activity {
             // Upgrading a large library performs several Keystore operations per episode.
             // Show a first frame before opening SQLite and defer services that also open it.
             openingState = state;
-            TextView loading = label(getString(R.string.opening_library), 18, INK, true);
-            loading.setBackgroundColor(BG);
+            TextView loading = label(getString(R.string.opening_library), 18, palette.text, true);
+            loading.setBackgroundColor(palette.background);
             loading.setGravity(Gravity.CENTER);
             setContentView(loading);
             io.execute(() -> {
@@ -114,6 +114,11 @@ public final class MainActivity extends Activity {
             return;
         }
         initialize(state);
+    }
+    void applyPalette(Palette.Choice choice) {
+        palette = new Palette(this, choice);
+        getWindow().setStatusBarColor(palette.background);
+        getWindow().setNavigationBarColor(palette.background);
     }
     private void initialize(Bundle state) {
         travel = new TravelLibrary(this);
@@ -141,8 +146,6 @@ public final class MainActivity extends Activity {
             detailTitle = state.getString("detailTitle", "");
             search = state.getString("search", "");
         }
-        getWindow().setStatusBarColor(BG);
-        getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setOnApplyWindowInsetsListener((v, i) -> {
             android.graphics.Insets bars = i.getInsets(
                 WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
@@ -264,11 +267,11 @@ public final class MainActivity extends Activity {
         return t;
     }
     TextView action(String text, String desc, Runnable run, boolean accent) {
-        TextView t = label(text, 14, accent ? BG : INK, true);
+        TextView t = label(text, 14, accent ? palette.background : palette.text, true);
         pad(t, 12, 8);
         t.setGravity(Gravity.CENTER);
         t.setMinHeight(dp(44));
-        t.setBackground(shape(accent ? MINT : CARD, 14));
+        t.setBackground(shape(accent ? palette.accent : palette.card, 14));
         t.setContentDescription(desc);
         t.setOnClickListener(v -> run.run());
         return t;
@@ -462,13 +465,13 @@ public final class MainActivity extends Activity {
         int pos = list != null ? list.getFirstVisiblePosition() : 0;
         int top = list != null && list.getChildCount() > 0 ? list.getChildAt(0).getTop() : 0;
         root = col();
-        root.setBackgroundColor(BG);
+        root.setBackgroundColor(palette.background);
         setContentView(root);
         LinearLayout heading = line();
         pad(heading, 16, 6);
         root.addView(heading);
         ImageView logo = new ImageView(this);
-        logo.setImageResource(R.mipmap.ic_launcher);
+        logo.setImageDrawable(palette.logo(this));
         heading.addView(logo, dp(32), dp(32));
         gap(heading, 8);
         boolean settingsDetail = page.equals("Settings") && !preferences.section.isEmpty();
@@ -477,7 +480,7 @@ public final class MainActivity extends Activity {
             headerAction(heading, R.drawable.nav_back, "Back to Settings", () -> preferences.open(""));
         }
         String headingTitle = settingsDetail ? preferences.section : page;
-        TextView pageName = label(headingTitle, 23, INK, true);
+        TextView pageName = label(headingTitle, 23, palette.text, true);
         weight(heading, pageName);
         if (!page.equals("Settings")) {
             TextView offline = action("Offline", "Toggle offline mode", this::offline, lib.offline());
@@ -487,7 +490,7 @@ public final class MainActivity extends Activity {
             offline.setStateDescription(lib.offline() ? "On" : "Off");
             if (!lib.offline()) {
                 offline.setBackground(selectableBackground());
-                offline.setTextColor(MUTED);
+                offline.setTextColor(palette.secondary);
             }
             heading.addView(offline);
             if (page.equals("Audiobooks")) {
@@ -547,7 +550,7 @@ public final class MainActivity extends Activity {
         root.addView(mini);
         mini();
         bottom = line();
-        bottom.setBackgroundColor(PANEL);
+        bottom.setBackgroundColor(palette.panel);
         pad(bottom, 4, 3);
         root.addView(bottom);
         destination("Music", R.drawable.nav_music);
@@ -570,7 +573,7 @@ public final class MainActivity extends Activity {
         ImageButton button = new ImageButton(this);
         button.setImageResource(icon);
         button.setScaleType(ImageView.ScaleType.CENTER);
-        button.setColorFilter(INK);
+        button.setColorFilter(palette.text);
         button.setBackground(selectableBackground());
         button.setContentDescription(name);
         button.setTooltipText(name);
@@ -608,10 +611,10 @@ public final class MainActivity extends Activity {
         mark.setImageResource(icon);
         mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
         pad(mark, 0, 3);
-        mark.setColorFilter(selected ? MINT : MUTED);
-        if (selected) mark.setBackground(shape(CARD, 16));
+        mark.setColorFilter(selected ? palette.accent : palette.secondary);
+        if (selected) mark.setBackground(shape(palette.card, 16));
         tab.addView(mark, dp(52), dp(27));
-        TextView text = label(name.equals("Audiobooks") ? "Books" : name, 12, selected ? INK : MUTED, selected);
+        TextView text = label(name.equals("Audiobooks") ? "Books" : name, 12, selected ? palette.text : palette.secondary, selected);
         text.setGravity(Gravity.CENTER);
         tab.addView(text);
         weight(bottom, tab);
@@ -630,12 +633,12 @@ public final class MainActivity extends Activity {
             tab.setContentDescription(prefix + name);
             tab.setBackground(selectableBackground());
             tab.setOnClickListener(v -> choose.accept(name));
-            TextView text = label(name, 14, active ? MINT : MUTED, active);
+            TextView text = label(name, 14, active ? palette.accent : palette.secondary, active);
             text.setGravity(Gravity.CENTER);
             text.setMinHeight(dp(46));
             tab.addView(text, -1, -2);
             View rule = new View(this);
-            rule.setBackgroundColor(active ? MINT : CARD);
+            rule.setBackgroundColor(active ? palette.accent : palette.card);
             tab.addView(rule, -1, dp(2));
             widths[i] = Math.max(dp(48), (int)Math.ceil(text.getPaint().measureText(name)) + dp(8));
             total += widths[i];
@@ -699,7 +702,7 @@ public final class MainActivity extends Activity {
                 list = null;
                 screen();
             });
-            TextView title = label(detailTitle, 20, INK, true);
+            TextView title = label(detailTitle, 20, palette.text, true);
             title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.END);
             weight(row, title);
@@ -755,7 +758,7 @@ public final class MainActivity extends Activity {
                 : !search.isEmpty()                  ? "No matches"
                 : lib.offline()                      ? "No matching songs on this phone"
                                                      : "No music here yet";
-            empty.addView(label(msg, 20, INK, true));
+            empty.addView(label(msg, 20, palette.text, true));
             if (loaded) {
                 if (!permitted(vid) && !lib.prefs.contains(PhoneFolders.key(vid))
                     && !source.equals("Downloads"))
@@ -898,20 +901,20 @@ public final class MainActivity extends Activity {
                 pad(row, 0, 6);
                 art = new ImageView(MainActivity.this);
                 art.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                art.setBackground(shape(CARD, 10));
+                art.setBackground(shape(palette.card, 10));
                 art.setClipToOutline(true);
                 row.addView(art, dp(46), dp(46));
                 gap(row, 10);
                 LinearLayout words = col();
                 weight(row, words);
-                title = label("", 16, INK, true);
-                sub = label("", 12, MUTED, false);
+                title = label("", 16, palette.text, true);
+                sub = label("", 12, palette.secondary, false);
                 for (TextView t : new TextView[] {title, sub}) {
                     t.setSingleLine(true);
                     t.setEllipsize(TextUtils.TruncateAt.END);
                     words.addView(t);
                 }
-                more = label("", 19, MINT, true);
+                more = label("", 19, palette.accent, true);
                 more.setGravity(Gravity.CENTER);
                 row.addView(more, dp(44), dp(46));
                 row.setTag(new Object[] {art, title, sub, more});
@@ -1280,13 +1283,13 @@ public final class MainActivity extends Activity {
     void setting(LinearLayout s, String section, String name, String value, Runnable click) {
         if (!section.isEmpty()) {
             gap(s, 6);
-            s.addView(label(section, 13, MINT, true));
+            s.addView(label(section, 13, palette.accent, true));
         }
         LinearLayout row = col();
         pad(row, 12, 9);
-        row.setBackground(shape(PANEL, 12));
-        row.addView(label(name, 16, INK, true));
-        row.addView(label(value, 13, MUTED, false));
+        row.setBackground(shape(palette.panel, 12));
+        row.addView(label(name, 16, palette.text, true));
+        row.addView(label(value, 13, palette.secondary, false));
         row.setOnClickListener(v -> click.run());
         s.addView(row);
         gap(s, 5);
@@ -1416,9 +1419,9 @@ public final class MainActivity extends Activity {
         if (video != null && started) {
             LinearLayout row = line();
             pad(row, 8, 2);
-            row.setBackgroundColor(CARD);
+            row.setBackgroundColor(palette.card);
             TextView title =
-                label(Objects.toString(video.player.getMediaMetadata().title, "Video"), 15, INK, true);
+                label(Objects.toString(video.player.getMediaMetadata().title, "Video"), 15, palette.text, true);
             title.setMaxLines(1);
             title.setEllipsize(TextUtils.TruncateAt.END);
             weight(row, title);
@@ -1440,7 +1443,7 @@ public final class MainActivity extends Activity {
                 mini();
             });
             mini.addView(row);
-            mini.addView(new PlaybackScrubber(this, video.player), -1, -2);
+            mini.addView(new PlaybackScrubber(this, palette, video.player), -1, -2);
             return;
         }
         if (music == null || music.current() == null)
@@ -1448,13 +1451,13 @@ public final class MainActivity extends Activity {
         Track t = music.current();
         LinearLayout row = line();
         pad(row, 8, 2);
-        row.setBackgroundColor(CARD);
+        row.setBackgroundColor(palette.card);
         LinearLayout words = col();
-        TextView name = label(music.reading ? t.album : t.title, 15, INK, true);
+        TextView name = label(music.reading ? t.album : t.title, 15, palette.text, true);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
         words.addView(name);
-        TextView artist = label(t.artist, 12, MUTED, false);
+        TextView artist = label(t.artist, 12, palette.secondary, false);
         artist.setSingleLine(true);
         words.addView(artist);
         weight(row, words);
@@ -1474,7 +1477,7 @@ public final class MainActivity extends Activity {
                                : "Next song",
             56, () -> music.player.seekToNextMediaItem());
         mini.addView(row);
-        mini.addView(new PlaybackScrubber(this, music.player, music.reading ? music : null), -1, -2);
+        mini.addView(new PlaybackScrubber(this, palette, music.player, music.reading ? music : null), -1, -2);
     }
     void queueDialog() {
         if (music != null && music.spoken) {
@@ -1505,8 +1508,8 @@ public final class MainActivity extends Activity {
             return;
         LinearLayout panel = col();
         pad(panel, 20, 12);
-        TextView title = label("", 23, INK, true), artist = label("", 15, MUTED, false);
-        panel.setBackgroundColor(PANEL);
+        TextView title = label("", 23, palette.text, true), artist = label("", 15, palette.secondary, false);
+        panel.setBackgroundColor(palette.panel);
         ImageView cover = new ImageView(this);
         cover.setScaleType(ImageView.ScaleType.FIT_CENTER);
         panel.addView(cover, -1, Math.min(dp(180), getResources().getDisplayMetrics().heightPixels / 4));
@@ -1514,7 +1517,7 @@ public final class MainActivity extends Activity {
         panel.addView(title);
         panel.addView(artist);
         gap(panel, 12);
-        panel.addView(new PlaybackScrubber(this, music.player));
+        panel.addView(new PlaybackScrubber(this, palette, music.player));
         LinearLayout buttons = line();
         panel.addView(buttons);
         weight(buttons, action("|‹", music.spoken ? "Previous episode" : "Previous song", () -> music.player.seekToPrevious(), false));

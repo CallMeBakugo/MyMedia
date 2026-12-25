@@ -57,7 +57,7 @@ final class SettingsScreen {
                         lib.value("SELECT COUNT(*) FROM watch WHERE scope=? AND dirty=1", lib.scope());
                     if (!"0".equals(pending))
                         s.addView(
-                            a.label(pending + " watch updates waiting to sync", 13, MainActivity.AMBER, false));
+                            a.label(pending + " watch updates waiting to sync", 13, a.palette.notice, false));
                 }
                 int failed = 0;
                 for (String error : a.jobs.values())
@@ -65,7 +65,7 @@ final class SettingsScreen {
                         failed++;
                 s.addView(a.label(a.saved.size() + " downloaded · " + (a.jobs.size() - failed) + " queued · "
                         + failed + " failed",
-                    13, failed > 0 ? MainActivity.AMBER : MainActivity.MUTED, false));
+                    13, failed > 0 ? a.palette.notice : a.palette.secondary, false));
             }
             case "Podcasts" -> {
                 a.setting(s, "Subscriptions", "Shows", "Manage subscriptions and automatic downloads",
@@ -168,10 +168,30 @@ final class SettingsScreen {
         group(s, "", "Jellyfin libraries", "Music, movies and shows");
         group(s, "", "Podcasts", "Subscriptions, archived shows and imports");
         group(s, "", "Audiobooks", "Download folder and library sync");
-        group(s, "App", "Playback and travel", "Offline mode, ReplayGain and travel readiness");
+        a.setting(s, "App", a.getString(R.string.theme_title), a.getString(a.palette.choice.label),
+            this::chooseTheme);
+        group(s, "", "Playback and travel", "Offline mode, ReplayGain and travel readiness");
         group(s, "", "History and backup", "Listening statistics, backup and restore");
         if (signedIn && name.isEmpty() && !lib.offline() && !lookupScope.equals(jf.scope))
             recoverName(jf);
+    }
+    private void chooseTheme() {
+        Palette.Choice[] choices = Palette.Choice.values();
+        String[] labels = new String[choices.length];
+        for (int i = 0; i < choices.length; i++)
+            labels[i] = a.getString(choices[i].label);
+        new AlertDialog.Builder(a)
+            .setTitle(R.string.theme_title)
+            .setSingleChoiceItems(labels, a.palette.choice.ordinal(), (dialog, index) -> {
+                dialog.dismiss();
+                Palette.Choice choice = choices[index];
+                if (choice == a.palette.choice) return;
+                choice.save(lib.prefs);
+                a.applyPalette(choice);
+                a.screen();
+            })
+            .setNegativeButton(R.string.theme_cancel, null)
+            .show();
     }
     private void group(LinearLayout s, String heading, String name, String summary) {
         a.setting(s, heading, name, summary, () -> open(name));
